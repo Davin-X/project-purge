@@ -10,7 +10,7 @@ triggers the problem, and what file operation you expected versus what
 happened. Reports about unintended file moves, deletions, or path handling
 are especially important: Project Purge's core promise is that it never
 permanently deletes a file and only moves explicitly selected findings to the
-Trash after revalidation (see `docs/BATCH3_SCOPE.md`).
+Trash after revalidation (see the README's "Plan and clean" section).
 
 There is no published response-time commitment yet. If the repository has no
 private reporting enabled, open a public issue with a minimal, non-sensitive

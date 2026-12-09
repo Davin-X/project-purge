@@ -1,7 +1,7 @@
 # Project Purge — Batch 1 Scope
 
 - **Status:** Implemented (Batch 1)
-- **Parent:** `docs/BUILD_DECISIONS.md` → Batch 1
+- **Parent:** `docs/history/BUILD_DECISIONS.md` → Batch 1
 - **Prerequisite:** Batch 0 complete (read-only product, no mutation paths, XCTest wired)
 
 ## Goal

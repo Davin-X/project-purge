@@ -39,7 +39,19 @@ Known limits:
   estimated bytes. It is a coarse inventory check, not a per-file manifest, and
   a change between validation and the Trash move is still possible.
 
-## Build
+## Install
+
+There are no prebuilt binaries yet. You need macOS 13 or later and Xcode or the
+Swift 6 toolchain.
+
+```sh
+git clone https://github.com/Davin-X/project-purge.git
+cd project-purge
+swift build -c release
+cp .build/release/project-purge /usr/local/bin/   # optional: put the CLI on your PATH
+```
+
+## Build and run from source
 
 ```sh
 swift build

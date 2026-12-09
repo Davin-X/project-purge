@@ -1,7 +1,7 @@
 # Project Purge — Batch 4 Scope
 
 **Status:** Implemented (Batch 4)
-**Parent:** `docs/BUILD_DECISIONS.md` → Batch 4
+**Parent:** `docs/history/BUILD_DECISIONS.md` → Batch 4
 **Prerequisite:** Batches 1–3 complete; Batch 3 passed review (`58556fa` + fixes `f4c9940`)
 
 ## Goal

@@ -1,7 +1,7 @@
 # Project Purge — Batch 2 Scope
 
 - **Status:** Implemented (Batch 2)
-- **Parent:** `docs/BUILD_DECISIONS.md` → Batch 2
+- **Parent:** `docs/history/BUILD_DECISIONS.md` → Batch 2
 - **Prerequisite:** Batch 1 complete (bounded traversal, measurement, stable identity)
 
 ## Goal

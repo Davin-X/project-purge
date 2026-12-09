@@ -1,7 +1,7 @@
 # Project Purge — Batch 3 Scope
 
 **Status:** Implemented (Batch 3)
-**Parent:** `docs/BUILD_DECISIONS.md` → Batch 3
+**Parent:** `docs/history/BUILD_DECISIONS.md` → Batch 3
 **Prerequisite:** Batch 2 complete (`d3131a7`); scan/measurement gates green
 
 ## Goal
