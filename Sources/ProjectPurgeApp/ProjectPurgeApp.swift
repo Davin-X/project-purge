@@ -24,6 +24,8 @@ struct ProjectPurgeApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Scan Again") { model.scan() }
                     .keyboardShortcut("r", modifiers: [.command])
+                Button("Add Project Folder…") { model.addProjectFolders() }
+                    .keyboardShortcut("o", modifiers: [.command])
             }
             SidebarCommands()
             CommandGroup(replacing: .help) {
@@ -34,7 +36,7 @@ struct ProjectPurgeApp: App {
         }
 
         Settings {
-            SettingsView()
+            SettingsView(model: model)
         }
     }
 }
@@ -50,6 +52,7 @@ func applyAppearance(_ value: String) {
 }
 
 private struct SettingsView: View {
+    @ObservedObject var model: AppModel
     @AppStorage("appearance") private var appearance = "system"
 
     var body: some View {
@@ -60,9 +63,35 @@ private struct SettingsView: View {
                 Text("Dark").tag("dark")
             }
             .pickerStyle(.radioGroup)
+
+            LabeledContent("Project folders:") {
+                VStack(alignment: .leading, spacing: 6) {
+                    if model.projectFolders.isEmpty {
+                        Text("None. Add one to find build folders.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(model.projectFolders, id: \.self) { folder in
+                        HStack {
+                            Text((folder as NSString).abbreviatingWithTildeInPath)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(folder)
+                            Spacer()
+                            Button {
+                                model.projectFolders.removeAll { $0 == folder }
+                                model.scan()
+                            } label: { Image(systemName: "minus.circle") }
+                            .buttonStyle(.borderless)
+                            .help("Stop scanning this folder")
+                            .accessibilityLabel("Remove \(folder)")
+                        }
+                    }
+                    Button("Add Folder…") { model.addProjectFolders() }
+                }
+            }
         }
         .padding(20)
-        .frame(width: 320)
+        .frame(width: 460)
         .onChange(of: appearance) { applyAppearance($0) }
     }
 }
@@ -81,8 +110,32 @@ final class AppModel: ObservableObject {
     @Published var moveableIDs = Set<FindingIdentity>()
     @Published var isScanning = false
     @Published var lastAction = ""
+    /// Folders scanned for build folders on top of the default cache roots.
+    @Published var projectFolders: [String] = UserDefaults.standard.stringArray(forKey: "projectFolders") ?? [] {
+        didSet { UserDefaults.standard.set(projectFolders, forKey: "projectFolders") }
+    }
 
     init() { scan() }
+
+    /// Scan and move must use the same roots, or a selection outside them is refused.
+    func configuration() -> ScanConfiguration {
+        ScanConfiguration(roots: ScanConfiguration.defaultRoots() + projectFolders.map { URL(fileURLWithPath: $0, isDirectory: true) },
+                          rootsAreExplicit: false)
+    }
+
+    func addProjectFolders() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        panel.message = "Choose folders that contain your projects. Project Purge looks for build folders in them."
+        guard panel.runModal() == .OK else { return }
+        let new = panel.urls.map(\.path).filter { !projectFolders.contains($0) }
+        guard !new.isEmpty else { return }
+        projectFolders += new
+        scan()
+    }
 
     var selectedItems: [PurgeItem] {
         items.filter { selectedIDs.contains($0.id) }
@@ -119,10 +172,9 @@ final class AppModel: ObservableObject {
     func moveSelectedToTrash() {
         let paths = selectedItems.map(\.path)
         guard !paths.isEmpty, !isCleaning, !isScanning else { return }
+        let configuration = configuration()
         isCleaning = true
         Task.detached { [weak self] in
-            let configuration = ScanConfiguration(roots: ScanConfiguration.defaultRoots(),
-                                                  rootsAreExplicit: false)
             let plan = CleanupEngine.makePlan(selections: paths, configuration: configuration)
             let blocking = CleanupEngine.executionIssues(for: plan)
             let result = blocking.isEmpty
@@ -155,8 +207,9 @@ final class AppModel: ObservableObject {
     func scan() {
         guard !isScanning else { return }
         isScanning = true
+        let configuration = configuration()
         Task.detached { [weak self] in
-            let summary = ProjectPurgeScanner.scan()
+            let summary = ProjectPurgeScanner.scan(configuration)
             let moveable = Set(summary.items.filter(CleanupEngine.isMoveable).map(\.id))
             await MainActor.run {
                 self?.moveableIDs = moveable
@@ -271,10 +324,7 @@ private struct SidebarView: View {
                         icon: "square.stack", color: .primary,
                         isSelected: model.category == nil) { model.category = nil }
 
-            // Empty categories stay hidden unless they are the active filter.
-            ForEach(PurgeCategory.allCases.filter { c in
-                c == model.category || model.items.contains { $0.category == c }
-            }, id: \.self) { category in
+            ForEach(PurgeCategory.allCases, id: \.self) { category in
                 let count = model.items.filter { $0.category == category }.count
                 SidebarItem(title: category.rawValue,
                             count: count,
@@ -406,7 +456,7 @@ private struct ItemListView: View {
         ScrollView {
             LazyVStack(spacing: 8) {
                 if items.isEmpty && !model.isScanning {
-                    EmptyStateView(filtered: !model.items.isEmpty)
+                    EmptyStateView(filtered: !model.items.isEmpty, model: model)
                         .padding(.top, 90)
                 } else {
                     ForEach(items) { item in
@@ -509,6 +559,7 @@ private struct ItemRow: View {
 
 private struct EmptyStateView: View {
     let filtered: Bool
+    @ObservedObject var model: AppModel
 
     var body: some View {
         VStack(spacing: 12) {
@@ -523,6 +574,10 @@ private struct EmptyStateView: View {
             Text(filtered ? "No findings match this category or search."
                           : "Project Purge did not find developer artifacts.")
                 .foregroundStyle(.secondary)
+            // Build folders live in projects, which are only scanned once the user adds them.
+            if model.projectFolders.isEmpty && (model.category == nil || model.category == .buildFolder) {
+                Button("Add Project Folder…") { model.addProjectFolders() }
+            }
         }
     }
 }

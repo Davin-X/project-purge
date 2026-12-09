@@ -70,7 +70,8 @@ swift run ProjectPurgeApp   # GUI: browse findings, move selected ones to the Tr
 ```
 
 The SwiftUI app in `Sources/ProjectPurgeApp` is a real SwiftPM target. It scans
-the default roots, shows findings with evidence and scan warnings, and labels
+the default roots plus any project folders added with **File › Add Project
+Folder…** (or in Settings), shows findings with evidence and scan warnings, and labels
 all sizes as estimates. **Move to Trash…** asks for confirmation, then runs the
 same checks as `--clean` (fresh rescan, plan-only items refused) before moving
 the selected findings to the Trash.
