@@ -7,24 +7,34 @@ public enum PurgeCategory: String, Sendable, Codable, CaseIterable {
 }
 
 public struct PurgeItem: Identifiable, Sendable, Codable {
-    public let id: UUID
+    public let identity: FindingIdentity
     public let name: String
     public let path: String
     public let category: PurgeCategory
-    public let sizeBytes: UInt64
+    public let estimatedAllocatedBytes: UInt64
+    public let fileCount: Int
+    public let evidence: String
     public let detail: String
 
+    public var id: FindingIdentity { identity }
+
+    /// Backwards-compatible alias for the estimated allocated size.
+    public var sizeBytes: UInt64 { estimatedAllocatedBytes }
+
     public var size: String {
-        ByteCountFormatter.string(fromByteCount: Int64(sizeBytes), countStyle: .file)
+        ByteCountFormatter.string(fromByteCount: Int64(estimatedAllocatedBytes), countStyle: .file)
     }
 
-    public init(id: UUID = UUID(), name: String, path: String, category: PurgeCategory,
-                sizeBytes: UInt64, detail: String) {
-        self.id = id
+    public init(identity: FindingIdentity, name: String, path: String,
+                category: PurgeCategory, estimatedAllocatedBytes: UInt64,
+                fileCount: Int = 0, evidence: String = "", detail: String) {
+        self.identity = identity
         self.name = name
         self.path = path
         self.category = category
-        self.sizeBytes = sizeBytes
+        self.estimatedAllocatedBytes = estimatedAllocatedBytes
+        self.fileCount = fileCount
+        self.evidence = evidence
         self.detail = detail
     }
 }
@@ -39,173 +49,280 @@ public struct ScanIssue: Sendable, Codable, Hashable {
     }
 }
 
+public struct ScanStats: Sendable, Codable {
+    public let roots: [String]
+    public let directoriesVisited: Int
+    public let entriesVisited: Int
+    public let cancelled: Bool
+    public let limitsHit: [String]
+    public let measurement: String
+
+    public init(roots: [String], directoriesVisited: Int, entriesVisited: Int,
+                cancelled: Bool, limitsHit: [String], measurement: String) {
+        self.roots = roots
+        self.directoriesVisited = directoriesVisited
+        self.entriesVisited = entriesVisited
+        self.cancelled = cancelled
+        self.limitsHit = limitsHit
+        self.measurement = measurement
+    }
+
+    public static let empty = ScanStats(
+        roots: [], directoriesVisited: 0, entriesVisited: 0,
+        cancelled: false, limitsHit: [], measurement: "allocated-estimate"
+    )
+}
+
 public struct PurgeScanSummary: Sendable, Codable {
+    public let schemaVersion: Int
+    public let scan: ScanStats
     public let items: [PurgeItem]
     public let issues: [ScanIssue]
 
-    public var sizeBytes: UInt64 { items.reduce(0) { $0 + $1.sizeBytes } }
-    public var size: String { ByteCountFormatter.string(fromByteCount: Int64(sizeBytes), countStyle: .file) }
+    public var sizeBytes: UInt64 {
+        items.reduce(0) { $0 + $1.estimatedAllocatedBytes }
+    }
 
-    public init(items: [PurgeItem], issues: [ScanIssue] = []) {
+    public var size: String {
+        ByteCountFormatter.string(fromByteCount: Int64(sizeBytes), countStyle: .file)
+    }
+
+    public init(items: [PurgeItem], issues: [ScanIssue] = [], scan: ScanStats = .empty,
+                schemaVersion: Int = ProjectPurgeScanner.schemaVersion) {
+        self.schemaVersion = schemaVersion
+        self.scan = scan
         self.items = items
         self.issues = issues
     }
 }
 
 public enum ProjectPurgeScanner {
-    // Hidden directory names (.next, .turbo, .parcel-cache, .nuxt) are not
-    // reachable while traversal skips hidden entries. Re-add them when hidden
-    // traversal lands (Batch 1).
-    private static let buildNames: Set<String> = [
-        "node_modules", "target", "build", "dist", "DerivedData", "Pods"
+    public static let schemaVersion = 1
+
+    private static let pruneNames: Set<String> = [
+        ".git", ".venv", "venv", "vendor", "Library", "Applications"
     ]
 
-    private static let defaultRoots: [String] = [
-        "Development", "Developer", "Projects", "code", "Code", "src",
-    ]
+    private static func isDescendant(_ candidate: URL, of ancestor: URL) -> Bool {
+        let ancestorComponents = ancestor.pathComponents
+        let candidateComponents = candidate.pathComponents
+        guard candidateComponents.count >= ancestorComponents.count else { return false }
+        return Array(candidateComponents.prefix(ancestorComponents.count)) == ancestorComponents
+    }
 
-    private static let cacheRoots: [String] = [
-        "Library/Developer/Xcode/DerivedData",
-        "Library/Caches",
-        ".npm",
-        ".cache",
-        ".cargo",
-        "go/pkg/mod/cache",
-    ]
+    /// Drops duplicate or nested roots so the same bytes are never reported twice.
+    /// The outer root always wins, regardless of the order supplied.
+    private static func deduplicateRoots(_ roots: [URL]) -> (kept: [URL], skipped: [URL]) {
+        let canonical = roots.map { $0.standardizedFileURL.resolvingSymlinksInPath() }
+        var kept: [URL] = []
+        var skipped: [URL] = []
+        for (index, root) in roots.enumerated() {
+            var redundant = false
+            for (otherIndex, other) in canonical.enumerated() where otherIndex != index {
+                guard isDescendant(canonical[index], of: other) else { continue }
+                redundant = canonical[index].path == other.path ? otherIndex < index : true
+                if redundant { break }
+            }
+            if redundant { skipped.append(root) } else { kept.append(root) }
+        }
+        return (kept, skipped)
+    }
 
-    public static func scan(customRoots: [URL]? = nil) -> PurgeScanSummary {
+    public static func scan(customRoots: [URL]? = nil,
+                            configuration: ScanConfiguration? = nil) -> PurgeScanSummary {
+        if let configuration { return scan(configuration) }
+        let roots = customRoots ?? ScanConfiguration.defaultRoots()
+        return scan(ScanConfiguration(roots: roots, rootsAreExplicit: customRoots != nil))
+    }
+
+    public static func scan(_ configuration: ScanConfiguration) -> PurgeScanSummary {
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser
-        let explicitRoots = customRoots
-        let roots: [URL]
-        if let explicitRoots {
-            roots = explicitRoots
-        } else {
-            roots = defaultRoots.map { home.appendingPathComponent($0) }
-                + cacheRoots.map { home.appendingPathComponent($0) }
+        let detector = DefaultDetector()
+        let requestedRoots = ProjectPurgeScanner.deduplicateRoots(configuration.roots)
+
+        var items: [PurgeItem] = []
+        var issues: [ScanIssue] = configuration.rootsAreExplicit
+            ? requestedRoots.skipped.map {
+                ScanIssue(
+                    path: $0.path,
+                    message: "Root is inside another scan root; skipped to avoid double counting."
+                )
+            }
+            : []
+        var limitsHit: [String] = []
+        var seenFindings = Set<String>()
+        var seenHardLinks = Set<FileKey>()
+        var scannedRoots: [String] = []
+        var directoriesVisited = 0
+        var entriesVisited = 0
+        var cancelled = false
+        var stoppedByLimit = false
+        var depthLimitReported = false
+        var lastProgress = Date.distantPast
+
+        func relative(_ url: URL) -> String {
+            let path = url.path
+            let homePath = home.path
+            if path == homePath { return "~" }
+            let prefix = homePath.hasSuffix("/") ? homePath : homePath + "/"
+            guard path.hasPrefix(prefix) else { return path }
+            return "~/" + String(path.dropFirst(prefix.count))
         }
 
-        var found: [PurgeItem] = []
-        var issues: [ScanIssue] = []
-        var seen = Set<String>()
-        for root in roots {
-            guard fm.fileExists(atPath: root.path) else {
-                if explicitRoots != nil {
+        func isCancelled() -> Bool {
+            configuration.isCancelled?() ?? false
+        }
+
+        func reportProgress(_ path: String, force: Bool = false) {
+            guard let progress = configuration.progress else { return }
+            let now = Date()
+            if !force && now.timeIntervalSince(lastProgress) < 0.1 { return }
+            lastProgress = now
+            progress(ScanProgress(
+                directoriesVisited: directoriesVisited,
+                entriesVisited: entriesVisited,
+                findings: items.count,
+                currentPath: path
+            ))
+        }
+
+        func record(_ url: URL, name: String, category: PurgeCategory, evidence: String) {
+            let identity = FindingIdentity.make(for: url)
+            guard seenFindings.insert(identity.canonicalPath).inserted else { return }
+            let measurement = MeasurementEngine.measure(
+                url, maxEntries: configuration.maxEntries,
+                seenHardLinks: &seenHardLinks, issues: &issues,
+                isCancelled: configuration.isCancelled
+            )
+            directoriesVisited += measurement.directoriesVisited
+            entriesVisited += measurement.entriesVisited
+            if measurement.cancelled { cancelled = true }
+            if measurement.limitHit {
+                limitsHit.append("Maximum entries \(configuration.maxEntries) reached while measuring \(relative(url)).")
+            }
+            guard measurement.allocatedBytes > 0 || measurement.fileCount > 0 else { return }
+            items.append(PurgeItem(
+                identity: identity,
+                name: name,
+                path: identity.canonicalPath,
+                category: category,
+                estimatedAllocatedBytes: measurement.allocatedBytes,
+                fileCount: measurement.fileCount,
+                evidence: evidence,
+                detail: relative(url)
+            ))
+        }
+
+        for root in requestedRoots.kept {
+            if isCancelled() { cancelled = true; break }
+            let rootURL = root.standardizedFileURL
+            guard fm.fileExists(atPath: rootURL.path) else {
+                if configuration.rootsAreExplicit {
                     issues.append(ScanIssue(path: root.path, message: "Root does not exist."))
                 }
                 continue
             }
-            let cacheRoot = root.path.contains("/Library/Caches")
-                || root.path.hasSuffix("/.npm")
-                || root.path.hasSuffix("/.cache")
-                || root.path.hasSuffix("/.cargo")
-                || root.path.hasSuffix("/go/pkg/mod/cache")
-            if cacheRoot || root.path.hasSuffix("/DerivedData") {
-                addCacheItem(for: root, home: home, seen: &seen, found: &found, issues: &issues, fm: fm)
-            } else {
-                scanDirectory(root, home: home, fm: fm, seen: &seen, found: &found, issues: &issues)
+
+            scannedRoots.append(relative(rootURL))
+
+            // Cache-provider roots are reported as one bucket, not descended.
+            if let category = CacheProviders.category(for: rootURL) {
+                record(rootURL, name: rootURL.lastPathComponent,
+                       category: category, evidence: "configured cache root")
+                reportProgress(rootURL.path, force: true)
+                if cancelled { break }
+                continue
             }
-        }
-        found.sort { $0.sizeBytes != $1.sizeBytes ? $0.sizeBytes > $1.sizeBytes : $0.path < $1.path }
-        return PurgeScanSummary(items: found, issues: issues)
-    }
 
-    private static func scanDirectory(_ directory: URL, home: URL, fm: FileManager,
-                                      seen: inout Set<String>, found: inout [PurgeItem],
-                                      issues: inout [ScanIssue]) {
-        let children: [URL]
-        do {
-            children = try fm.contentsOfDirectory(
-                at: directory, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-                options: [.skipsHiddenFiles]
-            )
-        } catch {
-            issues.append(ScanIssue(
-                path: directory.path,
-                message: "Could not read directory: \(error.localizedDescription)"
-            ))
-            return
-        }
+            var stack: [(url: URL, depth: Int)] = [(rootURL, 0)]
+            while let entry = stack.popLast() {
+                if isCancelled() { cancelled = true; break }
 
-        for child in children {
-            let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            if values?.isSymbolicLink == true { continue }
-            guard values?.isDirectory == true else { continue }
+                directoriesVisited += 1
 
-            let name = child.lastPathComponent
-            if buildNames.contains(name) {
-                let category: PurgeCategory = name == "DerivedData" ? .xcodeCache : .buildFolder
-                let size = directorySize(at: child, fm: fm, issues: &issues)
-                if size >= 1024 * 1024 {
-                    let key = child.path
-                    if seen.insert(key).inserted {
-                        found.append(PurgeItem(
-                            name: name,
-                            path: child.path,
-                            category: category,
-                            sizeBytes: size,
-                            detail: relativeDescription(for: child, home: home)
-                        ))
-                    }
+                let children: [URL]
+                do {
+                    children = try fm.contentsOfDirectory(
+                        at: entry.url,
+                        includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                        options: []
+                    )
+                } catch {
+                    issues.append(ScanIssue(
+                        path: entry.url.path,
+                        message: "Could not read directory: \(error.localizedDescription)"
+                    ))
+                    continue
                 }
-                if name == "node_modules" || name == "Pods" || name == "DerivedData" { continue }
+
+                for child in children {
+                    if isCancelled() { cancelled = true; break }
+
+                    let values = try? child.resourceValues(
+                        forKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+                    )
+                    if values?.isSymbolicLink == true { continue }
+                    guard values?.isDirectory == true else { continue }
+
+                    let name = child.lastPathComponent
+                    if ProjectPurgeScanner.pruneNames.contains(name) { continue }
+
+                    // Only a directory beyond the limit can hide a finding, so
+                    // files and pruned directories never count as a limit hit.
+                    let childDepth = entry.depth + 1
+                    if childDepth > configuration.maxDepth {
+                        if !depthLimitReported {
+                            limitsHit.append("Maximum depth \(configuration.maxDepth) reached.")
+                            depthLimitReported = true
+                        }
+                        continue
+                    }
+
+                    entriesVisited += 1
+                    if entriesVisited > configuration.maxEntries {
+                        limitsHit.append("Maximum entries \(configuration.maxEntries) reached.")
+                        stoppedByLimit = true
+                        break
+                    }
+
+                    if let match = detector.match(directoryName: name) {
+                        record(child, name: name, category: match.category,
+                               evidence: match.evidence)
+                        continue // a reported artifact owns its descendants
+                    }
+
+                    stack.append((child, childDepth))
+                }
+
+                if cancelled || stoppedByLimit { break }
+                reportProgress(entry.url.path)
             }
 
-            if !["Library", "Applications", ".git", ".venv", "venv", "vendor"].contains(name) {
-                scanDirectory(child, home: home, fm: fm, seen: &seen, found: &found, issues: &issues)
-            }
+            if cancelled || stoppedByLimit { break }
         }
 
-        if directory.path.contains("/Library/Caches") || directory.path.contains("/.cache")
-            || directory.path.contains("/.npm") || directory.path.contains("/.cargo") {
-            addCacheItem(for: directory, home: home, seen: &seen, found: &found, issues: &issues, fm: fm)
-        }
-    }
-
-    private static func addCacheItem(for directory: URL, home: URL, seen: inout Set<String>,
-                                     found: inout [PurgeItem], issues: inout [ScanIssue],
-                                     fm: FileManager) {
-        let size = directorySize(at: directory, fm: fm, issues: &issues)
-        guard size >= 1024 * 1024 else { return }
-        if seen.insert(directory.path).inserted {
-            let category: PurgeCategory = directory.path.contains("DerivedData") ? .xcodeCache : .packageCache
-            found.append(PurgeItem(
-                name: directory.lastPathComponent,
-                path: directory.path,
-                category: category,
-                sizeBytes: size,
-                detail: relativeDescription(for: directory, home: home)
-            ))
-        }
-    }
-
-    private static func relativeDescription(for url: URL, home: URL) -> String {
-        let path = url.path
-        if path.hasPrefix(home.path) {
-            let relative = String(path.dropFirst(home.path.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            return "~/" + relative
-        }
-        return path
-    }
-
-    private static func directorySize(at url: URL, fm: FileManager,
-                                      issues: inout [ScanIssue]) -> UInt64 {
-        guard let enumerator = fm.enumerator(
-            at: url, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else {
+        if scannedRoots.isEmpty && issues.isEmpty {
             issues.append(ScanIssue(
-                path: url.path,
-                message: "Could not enumerate directory to estimate size."
+                path: configuration.roots.first?.path ?? home.path,
+                message: "No scan roots exist. Pass --root PATH to scan a directory."
             ))
-            return 0
         }
-        var total: UInt64 = 0
-        for case let fileURL as URL in enumerator {
-            guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-                  values.isRegularFile == true else { continue }
-            total += UInt64(values.fileSize ?? 0)
+
+        items.sort {
+            $0.estimatedAllocatedBytes != $1.estimatedAllocatedBytes
+                ? $0.estimatedAllocatedBytes > $1.estimatedAllocatedBytes
+                : $0.path < $1.path
         }
-        return total
+
+        let stats = ScanStats(
+            roots: scannedRoots,
+            directoriesVisited: directoriesVisited,
+            entriesVisited: entriesVisited,
+            cancelled: cancelled,
+            limitsHit: limitsHit,
+            measurement: "allocated-estimate"
+        )
+        return PurgeScanSummary(items: items, issues: issues, scan: stats)
     }
 }

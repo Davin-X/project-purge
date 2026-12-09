@@ -25,7 +25,7 @@ struct ProjectPurgeApp: App {
 @MainActor
 final class AppModel: ObservableObject {
     @Published var items: [PurgeItem] = []
-    @Published var selectedIDs = Set<UUID>()
+    @Published var selectedIDs = Set<FindingIdentity>()
     @Published var isScanning = false
     @Published var lastAction = ""
 

@@ -1,0 +1,56 @@
+import Foundation
+
+public struct ScanProgress: Sendable {
+    public let directoriesVisited: Int
+    public let entriesVisited: Int
+    public let findings: Int
+    public let currentPath: String
+
+    public init(directoriesVisited: Int, entriesVisited: Int,
+                findings: Int, currentPath: String) {
+        self.directoriesVisited = directoriesVisited
+        self.entriesVisited = entriesVisited
+        self.findings = findings
+        self.currentPath = currentPath
+    }
+}
+
+public struct ScanConfiguration: Sendable {
+    public static let defaultMaxDepth = 12
+    public static let defaultMaxEntries = 1_000_000
+
+    public let roots: [URL]
+    /// True when the caller supplied `--root`. Missing default roots are
+    /// optional; missing explicit roots are reported as issues.
+    public let rootsAreExplicit: Bool
+    public let maxDepth: Int
+    public let maxEntries: Int
+    public let progress: (@Sendable (ScanProgress) -> Void)?
+    public let isCancelled: (@Sendable () -> Bool)?
+
+    public init(roots: [URL], rootsAreExplicit: Bool,
+                maxDepth: Int = ScanConfiguration.defaultMaxDepth,
+                maxEntries: Int = ScanConfiguration.defaultMaxEntries,
+                progress: (@Sendable (ScanProgress) -> Void)? = nil,
+                isCancelled: (@Sendable () -> Bool)? = nil) {
+        self.roots = roots
+        self.rootsAreExplicit = rootsAreExplicit
+        self.maxDepth = maxDepth
+        self.maxEntries = maxEntries
+        self.progress = progress
+        self.isCancelled = isCancelled
+    }
+
+    /// Global cache roots only. Project folders are opt-in via `--root`.
+    public static func defaultRoots(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [URL] {
+        [
+            "Library/Developer/Xcode/DerivedData",
+            ".npm",
+            ".cache",
+            ".cargo",
+            "go/pkg/mod/cache",
+        ].map { home.appendingPathComponent($0, isDirectory: true) }
+    }
+}

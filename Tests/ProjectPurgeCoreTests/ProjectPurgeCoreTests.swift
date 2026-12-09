@@ -3,14 +3,25 @@ import XCTest
 @testable import ProjectPurgeCore
 
 final class ProjectPurgeCoreTests: XCTestCase {
+    private func item(_ path: String, _ size: UInt64,
+                      category: PurgeCategory = .buildFolder) -> PurgeItem {
+        PurgeItem(
+            identity: FindingIdentity(canonicalPath: path),
+            name: URL(fileURLWithPath: path).lastPathComponent,
+            path: path,
+            category: category,
+            estimatedAllocatedBytes: size,
+            fileCount: 1,
+            evidence: "test",
+            detail: path
+        )
+    }
+
     func testSummaryAccumulatesSizes() {
-        let items = [
-            PurgeItem(name: "node_modules", path: "/tmp/node_modules", category: .buildFolder,
-                      sizeBytes: 1024, detail: "~/node_modules"),
-            PurgeItem(name: "dist", path: "/tmp/dist", category: .buildFolder,
-                      sizeBytes: 2048, detail: "~/dist"),
-        ]
-        let summary = PurgeScanSummary(items: items)
+        let summary = PurgeScanSummary(items: [
+            item("/tmp/node_modules", 1024),
+            item("/tmp/dist", 2048),
+        ])
         XCTAssertEqual(summary.sizeBytes, 3072)
         XCTAssertTrue(summary.issues.isEmpty)
     }
@@ -41,17 +52,19 @@ final class ProjectPurgeCoreTests: XCTestCase {
         XCTAssertEqual(summary.issues.first?.path, root.path)
     }
 
-    func testJSONReportIsAnObjectWithItemsAndIssues() throws {
+    func testJSONReportHasSchemaScanItemsAndIssues() throws {
         let summary = PurgeScanSummary(
-            items: [
-                PurgeItem(name: "node_modules", path: "/tmp/node_modules",
-                          category: .buildFolder, sizeBytes: 1024, detail: "~/node_modules")
-            ],
-            issues: [ScanIssue(path: "/tmp", message: "boom")]
+            items: [item("/tmp/node_modules", 1024)],
+            issues: [ScanIssue(path: "/tmp", message: "boom")],
+            scan: ScanStats(roots: ["~/.npm"], directoriesVisited: 1, entriesVisited: 2,
+                            cancelled: false, limitsHit: [], measurement: "allocated-estimate")
         )
         let data = try JSONEncoder().encode(summary)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual((object["items"] as? [[String: Any]])?.count, 1)
         XCTAssertEqual((object["issues"] as? [[String: Any]])?.count, 1)
+        XCTAssertEqual(object["schemaVersion"] as? Int, ProjectPurgeScanner.schemaVersion)
+        let scan = try XCTUnwrap(object["scan"] as? [String: Any])
+        XCTAssertEqual(scan["measurement"] as? String, "allocated-estimate")
     }
 }

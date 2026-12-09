@@ -1,8 +1,40 @@
 import Foundation
+import Dispatch
+import Darwin
 import ProjectPurgeCore
+
+final class CancellationFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+}
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 let json = arguments.contains("--json")
+
+func usage() -> Never {
+    fputs("""
+    Usage:
+      project-purge [--scan] [--root PATH]... [--max-depth N] [--max-entries N] [--json]
+      project-purge [--version-shelf|--archived] [--json]
+
+    Project Purge is a read-only reporter.
+    --clean, --archive, and --restore are disabled and will not touch files.
+
+    """, stderr)
+    exit(64)
+}
 
 // Batch 0: Project Purge is a read-only reporter. No command may move,
 // trash, delete, archive, or restore a user file.
@@ -17,10 +49,40 @@ if let disabled = arguments.first(where: { disabledCommands.contains($0) }) {
     exit(64)
 }
 
-let command = arguments.first { $0 != "--json" }
+var command: String?
+var roots: [URL] = []
+var maxDepth = ScanConfiguration.defaultMaxDepth
+var maxEntries = ScanConfiguration.defaultMaxEntries
+
+var index = 0
+while index < arguments.count {
+    let argument = arguments[index]
+    switch argument {
+    case "--json":
+        break
+    case "--scan", "--version-shelf", "--archived":
+        if let existing = command, existing != argument { usage() }
+        command = argument
+    case "--root":
+        index += 1
+        guard index < arguments.count else { usage() }
+        roots.append(URL(fileURLWithPath: arguments[index], isDirectory: true))
+    case "--max-depth":
+        index += 1
+        guard index < arguments.count, let value = Int(arguments[index]), value >= 0 else { usage() }
+        maxDepth = value
+    case "--max-entries":
+        index += 1
+        guard index < arguments.count, let value = Int(arguments[index]), value > 0 else { usage() }
+        maxEntries = value
+    default:
+        usage()
+    }
+    index += 1
+}
 
 func reportIssues(_ issues: [ScanIssue]) {
-    guard !json else { return }
+    guard !json, !issues.isEmpty else { return }
     fputs("\nScan issues:", stderr)
     for issue in issues {
         fputs("\n  \(issue.path): \(issue.message)", stderr)
@@ -70,35 +132,67 @@ if command == "--archived" {
     exit(0)
 }
 
-if command == "--scan" || command == nil {
-    let summary = ProjectPurgeScanner.scan()
-    if json {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(summary)
-        print(String(decoding: data, as: UTF8.self))
-    } else {
-        print("Project Purge")
-        print("==========")
-        if summary.items.isEmpty {
-            print("No developer artifacts found.")
-        } else {
-            for item in summary.items {
-                print("\(item.category.rawValue.padding(toLength: 14, withPad: " ", startingAt: 0)) \(item.size.padding(toLength: 8, withPad: " ", startingAt: 0)) \(item.path)")
-            }
-            print("\nTotal detected (estimate): \(summary.size)")
-        }
+let cancellation = CancellationFlag()
+signal(SIGINT, SIG_IGN)
+let signalSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
+let signalHandler: @Sendable () -> Void = { cancellation.cancel() }
+signalSource.setEventHandler(handler: signalHandler)
+signalSource.resume()
+
+let progressHandler: (@Sendable (ScanProgress) -> Void)?
+if json || isatty(STDERR_FILENO) == 0 {
+    progressHandler = nil
+} else {
+    progressHandler = { progress in
+        fputs("\rScanning: \(progress.directoriesVisited) dirs, \(progress.entriesVisited) entries, \(progress.findings) findings", stderr)
     }
-    reportIssues(summary.issues)
-    exit(summary.issues.isEmpty ? 0 : 1)
+}
+let cancelledHandler: @Sendable () -> Bool = { cancellation.isCancelled }
+
+let configuration = ScanConfiguration(
+    roots: roots.isEmpty ? ScanConfiguration.defaultRoots() : roots,
+    rootsAreExplicit: !roots.isEmpty,
+    maxDepth: maxDepth,
+    maxEntries: maxEntries,
+    progress: progressHandler,
+    isCancelled: cancelledHandler
+)
+
+let summary = ProjectPurgeScanner.scan(configuration)
+
+if !json && isatty(STDERR_FILENO) != 0 {
+    fputs("\r\u{1B}[K", stderr)
 }
 
-fputs("""
-Usage: project-purge [--scan] [--json]
-       project-purge [--version-shelf|--archived] [--json]
+if json {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    let data = try encoder.encode(summary)
+    print(String(decoding: data, as: UTF8.self))
+} else {
+    print("Project Purge")
+    print("=============")
+    print("Roots: \(summary.scan.roots.joined(separator: ", "))")
+    if summary.items.isEmpty {
+        print("\nNo developer artifacts found.")
+    } else {
+        print("")
+        for item in summary.items {
+            print("\(item.category.rawValue.padding(toLength: 14, withPad: " ", startingAt: 0)) \(item.size.padding(toLength: 9, withPad: " ", startingAt: 0)) \(item.path)")
+        }
+        print("\nTotal detected (estimate): \(summary.size)")
+    }
+    if !summary.scan.limitsHit.isEmpty {
+        print("\nLimits reached:")
+        for limit in summary.scan.limitsHit {
+            print("  \(limit)")
+        }
+    }
+    if summary.scan.cancelled {
+        print("\nScan cancelled; showing partial results.")
+    }
+    print("\nSizes are estimated allocated bytes. Hard links are counted once; APFS clones are not detectable.")
+}
 
-Project Purge is a read-only reporter.
---clean, --archive, and --restore are disabled and will not touch files.
-
-""", stderr)
-exit(64)
+reportIssues(summary.issues)
+exit(summary.scan.cancelled ? 130 : (summary.issues.isEmpty && summary.scan.limitsHit.isEmpty ? 0 : 1))
