@@ -34,6 +34,8 @@ final class AppModel: ObservableObject {
     @Published var limitsHit: [String] = []
     @Published var wasCancelled = false
     @Published var search = ""
+    /// Sidebar filter; nil shows all findings.
+    @Published var category: PurgeCategory?
     @Published var selectedIDs = Set<FindingIdentity>()
     /// Findings the CLI may move; the rest are plan-only and cannot be selected.
     @Published var moveableIDs = Set<FindingIdentity>()
@@ -88,9 +90,9 @@ private struct MainView: View {
 
     private var filteredItems: [PurgeItem] {
         model.items.filter { item in
-            model.search.isEmpty ||
+            (model.category == nil || item.category == model.category) && (model.search.isEmpty ||
             item.name.localizedCaseInsensitiveContains(model.search) ||
-            item.path.localizedCaseInsensitiveContains(model.search)
+            item.path.localizedCaseInsensitiveContains(model.search))
         }
     }
 
@@ -152,17 +154,17 @@ private struct SidebarView: View {
                 .padding(.horizontal, 14)
                 .padding(.top, 18)
 
-            Label("All findings", systemImage: "square.stack")
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
+            SidebarItem(title: "All findings", count: model.items.count,
+                        icon: "square.stack", color: .primary,
+                        isSelected: model.category == nil) { model.category = nil }
 
             ForEach(PurgeCategory.allCases, id: \.self) { category in
                 let count = model.items.filter { $0.category == category }.count
                 SidebarItem(title: category.rawValue,
                             count: count,
                             icon: icon(for: category),
-                            color: color(for: category))
+                            color: color(for: category),
+                            isSelected: model.category == category) { model.category = category }
             }
 
             Spacer()
@@ -209,21 +211,31 @@ private struct SidebarItem: View {
     let count: Int
     let icon: String
     let color: Color
+    let isSelected: Bool
+    let select: () -> Void
 
     var body: some View {
-        HStack {
-            Image(systemName: icon)
-                .foregroundStyle(color)
-                .frame(width: 22)
-            Text(title)
-            Spacer()
-            Text(count == 0 ? "—" : "\(count)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        Button(action: select) {
+            HStack {
+                Image(systemName: icon)
+                    .foregroundStyle(color)
+                    .frame(width: 22)
+                Text(title)
+                Spacer()
+                Text(count == 0 ? "—" : "\(count)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+            .background(isSelected ? Color.accentColor.opacity(0.2) : .clear,
+                        in: RoundedRectangle(cornerRadius: 6))
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
+        .buttonStyle(.plain)
+        .padding(.horizontal, 4)
         .font(.system(size: 13))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -233,7 +245,7 @@ private struct HeaderView: View {
     var body: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Developer storage")
+                Text(model.category?.rawValue ?? "Developer storage")
                     .font(.system(size: 24, weight: .bold))
                 Text(model.lastAction)
                     .font(.caption)
