@@ -33,12 +33,127 @@ final class ScanBehaviorTests: XCTestCase {
         try Data(repeating: 0x41, count: bytes).write(to: url)
     }
 
-    func testDetectorMatchesKnownNames() {
+    func testDetectorMatchesEveryNamedRule() {
         let detector = DefaultDetector()
-        XCTAssertEqual(detector.match(directoryName: "node_modules")?.category, .buildFolder)
+        for name in ["node_modules", "Pods", "target", "build", "dist",
+                     ".next", ".turbo", ".parcel-cache", ".nuxt"] {
+            XCTAssertEqual(detector.match(directoryName: name)?.category, .buildFolder, name)
+        }
         XCTAssertEqual(detector.match(directoryName: "DerivedData")?.category, .xcodeCache)
-        XCTAssertEqual(detector.match(directoryName: ".next")?.category, .buildFolder)
-        XCTAssertNil(detector.match(directoryName: "Sources"))
+        XCTAssertEqual(detector.match(directoryName: "MyApp.xcarchive")?.category, .xcodeArchive)
+        for name in ["Sources", "Documents", "node_modules.bak", "builds", "MyApp.xcarchive.bak"] {
+            XCTAssertNil(detector.match(directoryName: name), name)
+        }
+    }
+
+    func testRootProvidersMapKnownPaths() {
+        let home = URL(fileURLWithPath: "/Users/test")
+        let cases: [(String, PurgeCategory)] = [
+            ("Library/Developer/Xcode/DerivedData", .xcodeCache),
+            ("Library/Developer/CoreSimulator/Devices", .simulatorData),
+            ("Library/Developer/Xcode/iOS DeviceSupport", .deviceSupport),
+            ("Library/Containers/com.docker.docker", .containerData),
+            ("Library/Group Containers/group.com.docker", .containerData),
+            ("Library/pnpm/store", .packageCache),
+            ("Library/Caches/Yarn", .packageCache),
+            ("Library/Caches/org.swift.swiftpm", .packageCache),
+            (".yarn/berry/cache", .packageCache),
+            (".npm", .packageCache),
+            (".cache", .packageCache),
+            (".cargo", .packageCache),
+            (".gradle/caches", .packageCache),
+            (".m2/repository", .packageCache),
+            ("go/pkg/mod/cache", .packageCache),
+        ]
+        for (path, category) in cases {
+            XCTAssertEqual(
+                RootProviders.match(for: home.appendingPathComponent(path))?.category,
+                category, path
+            )
+        }
+        XCTAssertNil(RootProviders.match(for: home.appendingPathComponent("code/myapp")))
+    }
+
+    func testDockerRootEvidenceIsFilesystemOnly() {
+        let match = RootProviders.match(
+            for: URL(fileURLWithPath: "/Users/test/Library/Containers/com.docker.docker")
+        )
+        XCTAssertEqual(match?.category, .containerData)
+        XCTAssertEqual(match?.evidence, "configured Docker data root")
+    }
+
+    func testDefaultRootsCoverDeveloperFamilies() {
+        let home = URL(fileURLWithPath: "/Users/test")
+        let paths = ScanConfiguration.defaultRoots(home: home).map(\.path)
+        for suffix in ["Library/Developer/Xcode/DerivedData",
+                       "Library/Developer/Xcode/Archives",
+                       "Library/Developer/Xcode/iOS DeviceSupport",
+                       "Library/Developer/CoreSimulator/Devices",
+                       "Library/Containers/com.docker.docker",
+                       "Library/Group Containers/group.com.docker",
+                       "Library/pnpm/store",
+                       "Library/Caches/Yarn",
+                       "Library/Caches/org.swift.swiftpm",
+                       ".yarn/berry/cache",
+                       ".gradle/caches",
+                       ".m2/repository"] {
+            XCTAssertTrue(paths.contains { $0.hasSuffix(suffix) }, suffix)
+        }
+    }
+
+    func testProjectGroupingAggregatesFindings() throws {
+        try withTemporaryDirectory { root in
+            let repo = root.appendingPathComponent("myapp")
+            try FileManager.default.createDirectory(
+                at: repo.appendingPathComponent(".git"), withIntermediateDirectories: true
+            )
+            try writeFile(repo.appendingPathComponent("node_modules/a.bin"), bytes: 1_000)
+            try writeFile(repo.appendingPathComponent("target/b.bin"), bytes: 2_000)
+
+            let summary = ProjectPurgeScanner.scan(customRoots: [root])
+            XCTAssertEqual(summary.items.count, 2)
+            XCTAssertTrue(summary.items.allSatisfy { $0.project?.name == "myapp" })
+            XCTAssertEqual(summary.groups.count, 1)
+            XCTAssertEqual(summary.groups.first?.itemCount, 2)
+            XCTAssertEqual(
+                summary.groups.first?.estimatedAllocatedBytes,
+                summary.items.reduce(0) { $0 + $1.estimatedAllocatedBytes }
+            )
+            XCTAssertFalse(summary.items.contains { $0.path == repo.path })
+        }
+    }
+
+    func testNestedRepositoryOverridesOuterProject() throws {
+        try withTemporaryDirectory { root in
+            let outer = root.appendingPathComponent("outer")
+            let inner = outer.appendingPathComponent("inner")
+            try FileManager.default.createDirectory(
+                at: outer.appendingPathComponent(".git"), withIntermediateDirectories: true
+            )
+            try FileManager.default.createDirectory(
+                at: inner.appendingPathComponent(".git"), withIntermediateDirectories: true
+            )
+            try writeFile(inner.appendingPathComponent("node_modules/a.bin"))
+            try writeFile(outer.appendingPathComponent("target/b.bin"))
+
+            let summary = ProjectPurgeScanner.scan(customRoots: [outer])
+            let byName = Dictionary(uniqueKeysWithValues: summary.items.map { ($0.name, $0) })
+            XCTAssertEqual(byName["node_modules"]?.project?.name, "inner")
+            XCTAssertEqual(byName["target"]?.project?.name, "outer")
+            XCTAssertEqual(summary.groups.count, 2)
+        }
+    }
+
+    func testArchivesAreReportedPerArchive() throws {
+        try withTemporaryDirectory { root in
+            let archives = root.appendingPathComponent("Archives")
+            try writeFile(archives.appendingPathComponent("App 1.xcarchive/Info.plist"))
+            try writeFile(archives.appendingPathComponent("App 2.xcarchive/Info.plist"))
+
+            let summary = ProjectPurgeScanner.scan(customRoots: [archives])
+            XCTAssertEqual(summary.items.map(\.name).sorted(), ["App 1.xcarchive", "App 2.xcarchive"])
+            XCTAssertTrue(summary.items.allSatisfy { $0.category == .xcodeArchive })
+        }
     }
 
     func testCacheProviderRootIsBucketFinding() throws {

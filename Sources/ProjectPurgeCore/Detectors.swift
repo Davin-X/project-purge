@@ -19,6 +19,9 @@ public struct DefaultDetector: ArtifactDetector, Sendable {
     public init() {}
 
     public func match(directoryName name: String) -> DetectorMatch? {
+        if name.hasSuffix(".xcarchive") {
+            return DetectorMatch(category: .xcodeArchive, evidence: "matched archive `\(name)`")
+        }
         switch name {
         case "node_modules", "Pods", "target", "build", "dist",
              ".next", ".turbo", ".parcel-cache", ".nuxt":
@@ -31,14 +34,52 @@ public struct DefaultDetector: ArtifactDetector, Sendable {
     }
 }
 
-/// Maps a configured root to a cache bucket category, if it is one.
-public enum CacheProviders {
-    public static func category(for url: URL) -> PurgeCategory? {
+/// Maps a configured root to the single finding bucket it represents, if any.
+public enum RootProviders {
+    private struct Provider {
+        let pathSuffix: String
+        let category: PurgeCategory
+        let evidence: String
+    }
+
+    // Longest suffixes first so a nested cache path is not shadowed.
+    private static let providers: [Provider] = [
+        .init(pathSuffix: "/Library/Developer/CoreSimulator/Devices",
+              category: .simulatorData, evidence: "configured simulator data root"),
+        .init(pathSuffix: "/Library/Developer/Xcode/iOS DeviceSupport",
+              category: .deviceSupport, evidence: "configured device support root"),
+        .init(pathSuffix: "/Library/Developer/Xcode/DerivedData",
+              category: .xcodeCache, evidence: "configured Xcode cache root"),
+        .init(pathSuffix: "/Library/Containers/com.docker.docker",
+              category: .containerData, evidence: "configured Docker data root"),
+        .init(pathSuffix: "/Library/Group Containers/group.com.docker",
+              category: .containerData, evidence: "configured Docker data root"),
+        .init(pathSuffix: "/Library/Caches/org.swift.swiftpm",
+              category: .packageCache, evidence: "configured package cache root"),
+        .init(pathSuffix: "/Library/Caches/Yarn",
+              category: .packageCache, evidence: "configured package cache root"),
+        .init(pathSuffix: "/Library/pnpm/store",
+              category: .packageCache, evidence: "configured package cache root"),
+        .init(pathSuffix: "/.yarn/berry/cache",
+              category: .packageCache, evidence: "configured package cache root"),
+        .init(pathSuffix: "/go/pkg/mod/cache",
+              category: .packageCache, evidence: "configured package cache root"),
+        .init(pathSuffix: "/.gradle/caches",
+              category: .packageCache, evidence: "configured package cache root"),
+        .init(pathSuffix: "/.m2/repository",
+              category: .packageCache, evidence: "configured package cache root"),
+        .init(pathSuffix: "/.npm",
+              category: .packageCache, evidence: "configured package cache root"),
+        .init(pathSuffix: "/.cargo",
+              category: .packageCache, evidence: "configured package cache root"),
+        .init(pathSuffix: "/.cache",
+              category: .packageCache, evidence: "configured cache root"),
+    ]
+
+    public static func match(for url: URL) -> DetectorMatch? {
         let path = url.standardizedFileURL.path
-        if path.hasSuffix("/DerivedData") { return .xcodeCache }
-        if path.hasSuffix("/.npm") || path.hasSuffix("/.cache")
-            || path.hasSuffix("/.cargo") || path.hasSuffix("/go/pkg/mod/cache") {
-            return .packageCache
+        for provider in providers where path.hasSuffix(provider.pathSuffix) {
+            return DetectorMatch(category: provider.category, evidence: provider.evidence)
         }
         return nil
     }

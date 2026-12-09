@@ -64,6 +64,9 @@ final class ProjectPurgeCoreTests: XCTestCase {
         XCTAssertEqual((object["items"] as? [[String: Any]])?.count, 1)
         XCTAssertEqual((object["issues"] as? [[String: Any]])?.count, 1)
         XCTAssertEqual(object["schemaVersion"] as? Int, ProjectPurgeScanner.schemaVersion)
+        XCTAssertTrue((object["groups"] as? [[String: Any]])?.isEmpty ?? false)
+        let item = try XCTUnwrap((object["items"] as? [[String: Any]])?.first)
+        XCTAssertNil(item["project"])
         let scan = try XCTUnwrap(object["scan"] as? [String: Any])
         XCTAssertEqual(scan["measurement"] as? String, "allocated-estimate")
     }

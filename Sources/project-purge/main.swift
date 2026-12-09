@@ -179,8 +179,20 @@ if json {
         print("")
         for item in summary.items {
             print("\(item.category.rawValue.padding(toLength: 14, withPad: " ", startingAt: 0)) \(item.size.padding(toLength: 9, withPad: " ", startingAt: 0)) \(item.path)")
+            if !item.evidence.isEmpty {
+                print("  \(item.evidence)")
+            }
+            if let project = item.project {
+                print("  project: \(project.name)")
+            }
         }
         print("\nTotal detected (estimate): \(summary.size)")
+        if !summary.groups.isEmpty {
+            print("\nProjects:")
+            for group in summary.groups {
+                print("  \(group.name) \(group.itemCount == 1 ? "\(group.itemCount) item" : "\(group.itemCount) items")  \(ByteCountFormatter.string(fromByteCount: Int64(group.estimatedAllocatedBytes), countStyle: .file))  \(group.root)")
+            }
+        }
     }
     if !summary.scan.limitsHit.isEmpty {
         print("\nLimits reached:")

@@ -4,6 +4,37 @@ public enum PurgeCategory: String, Sendable, Codable, CaseIterable {
     case buildFolder = "Build folder"
     case packageCache = "Package cache"
     case xcodeCache = "Xcode cache"
+    case xcodeArchive = "Xcode archive"
+    case simulatorData = "Simulator data"
+    case deviceSupport = "Device support"
+    case containerData = "Container data"
+}
+
+/// Which repository a finding belongs to, when the scan can prove one.
+public struct ProjectReference: Sendable, Codable, Hashable {
+    public let name: String
+    public let root: String
+
+    public init(name: String, root: String) {
+        self.name = name
+        self.root = root
+    }
+}
+
+/// Aggregation of findings by project. Derived from items; never an item itself.
+public struct ScanGroup: Sendable, Codable {
+    public let name: String
+    public let root: String
+    public let estimatedAllocatedBytes: UInt64
+    public let itemCount: Int
+
+    public init(name: String, root: String,
+                estimatedAllocatedBytes: UInt64, itemCount: Int) {
+        self.name = name
+        self.root = root
+        self.estimatedAllocatedBytes = estimatedAllocatedBytes
+        self.itemCount = itemCount
+    }
 }
 
 public struct PurgeItem: Identifiable, Sendable, Codable {
@@ -15,6 +46,7 @@ public struct PurgeItem: Identifiable, Sendable, Codable {
     public let fileCount: Int
     public let evidence: String
     public let detail: String
+    public let project: ProjectReference?
 
     public var id: FindingIdentity { identity }
 
@@ -27,7 +59,8 @@ public struct PurgeItem: Identifiable, Sendable, Codable {
 
     public init(identity: FindingIdentity, name: String, path: String,
                 category: PurgeCategory, estimatedAllocatedBytes: UInt64,
-                fileCount: Int = 0, evidence: String = "", detail: String) {
+                fileCount: Int = 0, evidence: String = "", detail: String,
+                project: ProjectReference? = nil) {
         self.identity = identity
         self.name = name
         self.path = path
@@ -36,6 +69,7 @@ public struct PurgeItem: Identifiable, Sendable, Codable {
         self.fileCount = fileCount
         self.evidence = evidence
         self.detail = detail
+        self.project = project
     }
 }
 
@@ -78,6 +112,7 @@ public struct PurgeScanSummary: Sendable, Codable {
     public let scan: ScanStats
     public let items: [PurgeItem]
     public let issues: [ScanIssue]
+    public let groups: [ScanGroup]
 
     public var sizeBytes: UInt64 {
         items.reduce(0) { $0 + $1.estimatedAllocatedBytes }
@@ -88,11 +123,34 @@ public struct PurgeScanSummary: Sendable, Codable {
     }
 
     public init(items: [PurgeItem], issues: [ScanIssue] = [], scan: ScanStats = .empty,
-                schemaVersion: Int = ProjectPurgeScanner.schemaVersion) {
+                schemaVersion: Int = ProjectPurgeScanner.schemaVersion,
+                groups: [ScanGroup]? = nil) {
         self.schemaVersion = schemaVersion
         self.scan = scan
         self.items = items
         self.issues = issues
+        self.groups = groups ?? PurgeScanSummary.makeGroups(from: items)
+    }
+
+    /// Groups are derived from items so a project can never add size of its own.
+    private static func makeGroups(from items: [PurgeItem]) -> [ScanGroup] {
+        var byRoot: [String: (name: String, bytes: UInt64, count: Int)] = [:]
+        for item in items {
+            guard let project = item.project else { continue }
+            var entry = byRoot[project.root] ?? (project.name, 0, 0)
+            entry.bytes += item.estimatedAllocatedBytes
+            entry.count += 1
+            byRoot[project.root] = entry
+        }
+        return byRoot.map {
+            ScanGroup(name: $0.value.name, root: $0.key,
+                      estimatedAllocatedBytes: $0.value.bytes,
+                      itemCount: $0.value.count)
+        }.sorted {
+            $0.estimatedAllocatedBytes != $1.estimatedAllocatedBytes
+                ? $0.estimatedAllocatedBytes > $1.estimatedAllocatedBytes
+                : $0.root < $1.root
+        }
     }
 }
 
@@ -187,7 +245,8 @@ public enum ProjectPurgeScanner {
             ))
         }
 
-        func record(_ url: URL, name: String, category: PurgeCategory, evidence: String) {
+        func record(_ url: URL, name: String, category: PurgeCategory,
+                    evidence: String, project: ProjectReference?) {
             let identity = FindingIdentity.make(for: url)
             guard seenFindings.insert(identity.canonicalPath).inserted else { return }
             let measurement = MeasurementEngine.measure(
@@ -210,7 +269,8 @@ public enum ProjectPurgeScanner {
                 estimatedAllocatedBytes: measurement.allocatedBytes,
                 fileCount: measurement.fileCount,
                 evidence: evidence,
-                detail: relative(url)
+                detail: relative(url),
+                project: project
             ))
         }
 
@@ -226,16 +286,16 @@ public enum ProjectPurgeScanner {
 
             scannedRoots.append(relative(rootURL))
 
-            // Cache-provider roots are reported as one bucket, not descended.
-            if let category = CacheProviders.category(for: rootURL) {
+            // Provider roots are reported as one bucket, not descended.
+            if let match = RootProviders.match(for: rootURL) {
                 record(rootURL, name: rootURL.lastPathComponent,
-                       category: category, evidence: "configured cache root")
+                       category: match.category, evidence: match.evidence, project: nil)
                 reportProgress(rootURL.path, force: true)
                 if cancelled { break }
                 continue
             }
 
-            var stack: [(url: URL, depth: Int)] = [(rootURL, 0)]
+            var stack: [(url: URL, depth: Int, project: ProjectReference?)] = [(rootURL, 0, nil)]
             while let entry = stack.popLast() {
                 if isCancelled() { cancelled = true; break }
 
@@ -254,6 +314,18 @@ public enum ProjectPurgeScanner {
                         message: "Could not read directory: \(error.localizedDescription)"
                     ))
                     continue
+                }
+
+                // A directory with a `.git` child is a repository root and
+                // overrides any outer project for its subtree.
+                let currentProject: ProjectReference?
+                if children.contains(where: { $0.lastPathComponent == ".git" }) {
+                    let canonical = entry.url.standardizedFileURL.resolvingSymlinksInPath()
+                    currentProject = ProjectReference(
+                        name: canonical.lastPathComponent, root: canonical.path
+                    )
+                } else {
+                    currentProject = entry.project
                 }
 
                 for child in children {
@@ -288,11 +360,11 @@ public enum ProjectPurgeScanner {
 
                     if let match = detector.match(directoryName: name) {
                         record(child, name: name, category: match.category,
-                               evidence: match.evidence)
+                               evidence: match.evidence, project: currentProject)
                         continue // a reported artifact owns its descendants
                     }
 
-                    stack.append((child, childDepth))
+                    stack.append((child, childDepth, currentProject))
                 }
 
                 if cancelled || stoppedByLimit { break }

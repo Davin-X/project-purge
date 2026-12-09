@@ -131,6 +131,10 @@ private struct SidebarView: View {
         case .buildFolder: "hammer"
         case .packageCache: "shippingbox"
         case .xcodeCache: "xmark.rectangle"
+        case .xcodeArchive: "archivebox"
+        case .simulatorData: "iphone"
+        case .deviceSupport: "cable.connector"
+        case .containerData: "externaldrive"
         }
     }
 
@@ -139,6 +143,10 @@ private struct SidebarView: View {
         case .buildFolder: .mint
         case .packageCache: .purple
         case .xcodeCache: .blue
+        case .xcodeArchive: .orange
+        case .simulatorData: .teal
+        case .deviceSupport: .indigo
+        case .containerData: .brown
         }
     }
 }
@@ -315,6 +323,10 @@ private struct ItemRow: View {
         case .buildFolder: .mint
         case .packageCache: .purple
         case .xcodeCache: .blue
+        case .xcodeArchive: .orange
+        case .simulatorData: .teal
+        case .deviceSupport: .indigo
+        case .containerData: .brown
         }
     }
 
@@ -323,6 +335,10 @@ private struct ItemRow: View {
         case .buildFolder: "hammer"
         case .packageCache: "shippingbox"
         case .xcodeCache: "xmark.rectangle"
+        case .xcodeArchive: "archivebox"
+        case .simulatorData: "iphone"
+        case .deviceSupport: "cable.connector"
+        case .containerData: "externaldrive"
         }
     }
 }

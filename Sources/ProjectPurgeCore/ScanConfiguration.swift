@@ -41,15 +41,26 @@ public struct ScanConfiguration: Sendable {
         self.isCancelled = isCancelled
     }
 
-    /// Global cache roots only. Project folders are opt-in via `--root`.
+    /// Global developer caches. Project folders are opt-in via `--root`.
     public static func defaultRoots(
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> [URL] {
         [
             "Library/Developer/Xcode/DerivedData",
+            "Library/Developer/Xcode/Archives",
+            "Library/Developer/Xcode/iOS DeviceSupport",
+            "Library/Developer/CoreSimulator/Devices",
+            "Library/Containers/com.docker.docker",
+            "Library/Group Containers/group.com.docker",
+            "Library/pnpm/store",
+            "Library/Caches/Yarn",
+            "Library/Caches/org.swift.swiftpm",
+            ".yarn/berry/cache",
             ".npm",
             ".cache",
             ".cargo",
+            ".gradle/caches",
+            ".m2/repository",
             "go/pkg/mod/cache",
         ].map { home.appendingPathComponent($0, isDirectory: true) }
     }
