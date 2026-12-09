@@ -243,6 +243,7 @@ private struct MainView: View {
                 ActionBarView(model: model)
             }
             .background(Color(nsColor: .windowBackgroundColor))
+            .toolbarBackground(.hidden, for: .windowToolbar)
         }
         .searchable(text: $model.search, placement: .toolbar, prompt: "Search artifacts")
         .navigationTitle("Project Purge")
