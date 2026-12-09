@@ -52,13 +52,22 @@ final class AppModel: ObservableObject {
         selectedItems.reduce(0) { $0 + $1.estimatedAllocatedBytes }
     }
 
-    var estimatedSelectedSize: String {
-        ByteCountFormatter.string(fromByteCount: Int64(estimatedSelectedBytes), countStyle: .file)
+    var estimatedSelectedSize: String { Self.size(estimatedSelectedBytes) }
+
+    /// Findings after the sidebar category and the search text.
+    var visibleItems: [PurgeItem] {
+        items.filter { item in
+            (category == nil || item.category == category) && (search.isEmpty ||
+            item.name.localizedCaseInsensitiveContains(search) ||
+            item.path.localizedCaseInsensitiveContains(search))
+        }
     }
 
-    var totalEstimatedSize: String {
-        let bytes = items.reduce(0) { $0 + $1.estimatedAllocatedBytes }
-        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    static func size(_ bytes: UInt64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowsNonnumericFormatting = false  // "0 KB", not "Zero KB"
+        return formatter.string(fromByteCount: Int64(bytes))
     }
 
     func scan() {
@@ -88,14 +97,6 @@ final class AppModel: ObservableObject {
 private struct MainView: View {
     @ObservedObject var model: AppModel
 
-    private var filteredItems: [PurgeItem] {
-        model.items.filter { item in
-            (model.category == nil || item.category == model.category) && (model.search.isEmpty ||
-            item.name.localizedCaseInsensitiveContains(model.search) ||
-            item.path.localizedCaseInsensitiveContains(model.search))
-        }
-    }
-
     var body: some View {
         NavigationSplitView {
             SidebarView(model: model)
@@ -104,7 +105,7 @@ private struct MainView: View {
                 HeaderView(model: model)
                 StatusStripView(model: model)
                 WarningsView(model: model)
-                ItemListView(items: filteredItems, model: model)
+                ItemListView(items: model.visibleItems, model: model)
                 ActionBarView(model: model)
             }
         }
@@ -162,8 +163,8 @@ private struct SidebarView: View {
                 let count = model.items.filter { $0.category == category }.count
                 SidebarItem(title: category.rawValue,
                             count: count,
-                            icon: icon(for: category),
-                            color: color(for: category),
+                            icon: category.icon,
+                            color: category.color,
                             isSelected: model.category == category) { model.category = category }
             }
 
@@ -181,29 +182,7 @@ private struct SidebarView: View {
         .frame(minWidth: 220)
     }
 
-    private func icon(for category: PurgeCategory) -> String {
-        switch category {
-        case .buildFolder: "hammer"
-        case .packageCache: "shippingbox"
-        case .xcodeCache: "xmark.rectangle"
-        case .xcodeArchive: "archivebox"
-        case .simulatorData: "iphone"
-        case .deviceSupport: "cable.connector"
-        case .containerData: "externaldrive"
-        }
-    }
 
-    private func color(for category: PurgeCategory) -> Color {
-        switch category {
-        case .buildFolder: .mint
-        case .packageCache: .purple
-        case .xcodeCache: .blue
-        case .xcodeArchive: .orange
-        case .simulatorData: .teal
-        case .deviceSupport: .indigo
-        case .containerData: .brown
-        }
-    }
 }
 
 private struct SidebarItem: View {
@@ -247,7 +226,9 @@ private struct HeaderView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(model.category?.rawValue ?? "Developer storage")
                     .font(.system(size: 24, weight: .bold))
-                Text(model.lastAction)
+                Text(model.category == nil && model.search.isEmpty
+                     ? model.lastAction
+                     : "\(model.visibleItems.count) of \(model.items.count) items shown")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -273,8 +254,11 @@ private struct StatusStripView: View {
 
     var body: some View {
         HStack {
-            SummaryPill(title: "Found", value: model.items.count.description, color: .blue)
-            SummaryPill(title: "Total (est.)", value: model.totalEstimatedSize, color: .blue)
+            let visible = model.visibleItems
+            SummaryPill(title: "Found", value: visible.count.description, color: .blue)
+            SummaryPill(title: "Total (est.)",
+                        value: AppModel.size(visible.reduce(0) { $0 + $1.estimatedAllocatedBytes }),
+                        color: .blue)
             SummaryPill(title: "Selected (est.)", value: model.estimatedSelectedSize, color: .mint)
             Spacer()
         }
@@ -310,7 +294,7 @@ private struct ItemListView: View {
         ScrollView {
             LazyVStack(spacing: 8) {
                 if items.isEmpty && !model.isScanning {
-                    EmptyStateView()
+                    EmptyStateView(filtered: !model.items.isEmpty)
                         .padding(.top, 90)
                 } else {
                     ForEach(items) { item in
@@ -344,9 +328,9 @@ private struct ItemRow: View {
 
             ZStack {
                 RoundedRectangle(cornerRadius: 9)
-                    .fill(categoryColor.opacity(0.12))
-                Image(systemName: categoryIcon)
-                    .foregroundStyle(categoryColor)
+                    .fill(item.category.color.opacity(0.12))
+                Image(systemName: item.category.icon)
+                    .foregroundStyle(item.category.color)
             }
             .frame(width: 42, height: 42)
 
@@ -382,6 +366,8 @@ private struct ItemRow: View {
                 Image(systemName: "folder")
             }
             .buttonStyle(.borderless)
+            .help("Show in Finder")
+            .accessibilityLabel("Show in Finder")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -393,32 +379,12 @@ private struct ItemRow: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
-    private var categoryColor: Color {
-        switch item.category {
-        case .buildFolder: .mint
-        case .packageCache: .purple
-        case .xcodeCache: .blue
-        case .xcodeArchive: .orange
-        case .simulatorData: .teal
-        case .deviceSupport: .indigo
-        case .containerData: .brown
-        }
-    }
 
-    private var categoryIcon: String {
-        switch item.category {
-        case .buildFolder: "hammer"
-        case .packageCache: "shippingbox"
-        case .xcodeCache: "xmark.rectangle"
-        case .xcodeArchive: "archivebox"
-        case .simulatorData: "iphone"
-        case .deviceSupport: "cable.connector"
-        case .containerData: "externaldrive"
-        }
-    }
 }
 
 private struct EmptyStateView: View {
+    let filtered: Bool
+
     var body: some View {
         VStack(spacing: 12) {
             ZStack {
@@ -427,9 +393,10 @@ private struct EmptyStateView: View {
                     .font(.system(size: 32, weight: .bold))
                     .foregroundStyle(.green)
             }
-            Text("No findings")
+            Text(filtered ? "Nothing here" : "No findings")
                 .font(.title3.bold())
-            Text("Project Purge did not find developer artifacts.")
+            Text(filtered ? "No findings match this category or search."
+                          : "Project Purge did not find developer artifacts.")
                 .foregroundStyle(.secondary)
         }
     }
@@ -441,7 +408,7 @@ private struct ActionBarView: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(model.selectedIDs.count) items selected")
+                Text(model.selectedIDs.count == 1 ? "1 item selected" : "\(model.selectedIDs.count) items selected")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(model.estimatedSelectedSize)
@@ -456,5 +423,31 @@ private struct ActionBarView: View {
         .padding(.vertical, 14)
         .background(.ultraThinMaterial)
         .overlay(Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1), alignment: .top)
+    }
+}
+
+extension PurgeCategory {
+    var icon: String {
+        switch self {
+        case .buildFolder: "hammer"
+        case .packageCache: "shippingbox"
+        case .xcodeCache: "xmark.rectangle"
+        case .xcodeArchive: "archivebox"
+        case .simulatorData: "iphone"
+        case .deviceSupport: "cable.connector"
+        case .containerData: "externaldrive"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .buildFolder: .mint
+        case .packageCache: .purple
+        case .xcodeCache: .blue
+        case .xcodeArchive: .orange
+        case .simulatorData: .teal
+        case .deviceSupport: .indigo
+        case .containerData: .brown
+        }
     }
 }
