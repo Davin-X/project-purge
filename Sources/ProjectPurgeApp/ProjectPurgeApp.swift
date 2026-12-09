@@ -323,12 +323,12 @@ private struct SidebarView: View {
     var body: some View {
         List(selection: selection) {
             Section("Categories") {
-                row("All findings", count: model.items.count, icon: "square.stack", color: .secondary)
+                row("All findings", count: model.items.count, icon: "square.stack")
                     .tag("all")
                 ForEach(PurgeCategory.allCases, id: \.self) { category in
                     row(category.rawValue,
                         count: model.items.filter { $0.category == category }.count,
-                        icon: category.icon, color: category.color)
+                        icon: category.icon)
                         .tag(category.rawValue)
                 }
             }
@@ -348,7 +348,7 @@ private struct SidebarView: View {
         .navigationSplitViewColumnWidth(min: 220, ideal: 240)
     }
 
-    private func row(_ title: String, count: Int, icon: String, color: Color) -> some View {
+    private func row(_ title: String, count: Int, icon: String) -> some View {
         Label {
             HStack {
                 Text(title)
@@ -359,7 +359,7 @@ private struct SidebarView: View {
                     .monospacedDigit()
             }
         } icon: {
-            Image(systemName: icon).foregroundStyle(color).frame(width: 18)
+            Image(systemName: icon).foregroundStyle(.secondary)
         }
     }
 }
@@ -382,13 +382,10 @@ private struct HeaderView: View {
             Button {
                 model.scan()
             } label: {
-                if model.isScanning {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Label("Scan Again", systemImage: "arrow.clockwise")
-                }
+                Label(model.isScanning ? "Scanning…" : "Scan Again", systemImage: "arrow.clockwise")
             }
             .buttonStyle(.bordered)
+            .disabled(model.isScanning)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 18)

@@ -348,7 +348,7 @@ public enum ProjectPurgeScanner {
                     let childDepth = entry.depth + 1
                     if childDepth > configuration.maxDepth {
                         if !depthLimitReported {
-                            limitsHit.append("Maximum depth \(configuration.maxDepth) reached.")
+                            limitsHit.append("Skipped folders nested deeper than \(configuration.maxDepth) levels.")
                             depthLimitReported = true
                         }
                         continue
