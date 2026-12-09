@@ -27,23 +27,23 @@ func usage() -> Never {
     fputs("""
     Usage:
       project-purge [--scan] [--root PATH]... [--max-depth N] [--max-entries N] [--json]
+      project-purge --plan  --select PATH... [--root PATH]... [--json]
+      project-purge --clean --select PATH... --yes [--root PATH]... [--json]
       project-purge [--version-shelf|--archived] [--json]
 
-    Project Purge is a read-only reporter.
-    --clean, --archive, and --restore are disabled and will not touch files.
+    --clean moves selected build folders and package caches to the Trash.
+    --archive and --restore are disabled and will not touch files.
 
     """, stderr)
     exit(64)
 }
 
-// Batch 0: Project Purge is a read-only reporter. No command may move,
-// trash, delete, archive, or restore a user file.
-let disabledCommands: Set<String> = ["--clean", "--archive", "--restore"]
+// Batch 3 still forbids archiving and restoring. --clean is guarded below.
+let disabledCommands: Set<String> = ["--archive", "--restore"]
 if let disabled = arguments.first(where: { disabledCommands.contains($0) }) {
     fputs("""
-    \(disabled) is disabled: Project Purge is a read-only reporter.
-    It does not move, trash, delete, archive, or restore files.
-    Run --scan to report findings.
+    \(disabled) is disabled: Project Purge only moves selected findings to the Trash.
+    It does not archive or restore files.
 
     """, stderr)
     exit(64)
@@ -53,6 +53,8 @@ var command: String?
 var roots: [URL] = []
 var maxDepth = ScanConfiguration.defaultMaxDepth
 var maxEntries = ScanConfiguration.defaultMaxEntries
+var selections: [String] = []
+var assumeYes = false
 
 var index = 0
 while index < arguments.count {
@@ -60,13 +62,19 @@ while index < arguments.count {
     switch argument {
     case "--json":
         break
-    case "--scan", "--version-shelf", "--archived":
+    case "--scan", "--plan", "--clean", "--version-shelf", "--archived":
         if let existing = command, existing != argument { usage() }
         command = argument
     case "--root":
         index += 1
         guard index < arguments.count else { usage() }
         roots.append(URL(fileURLWithPath: arguments[index], isDirectory: true))
+    case "--select":
+        index += 1
+        guard index < arguments.count else { usage() }
+        selections.append(arguments[index])
+    case "--yes":
+        assumeYes = true
     case "--max-depth":
         index += 1
         guard index < arguments.count, let value = Int(arguments[index]), value >= 0 else { usage() }
@@ -81,6 +89,15 @@ while index < arguments.count {
     index += 1
 }
 
+let selecting = command == "--plan" || command == "--clean"
+if selecting && selections.isEmpty { usage() }
+if !selecting && !selections.isEmpty { usage() }
+if assumeYes && command != "--clean" { usage() }
+if command == "--clean" && !assumeYes {
+    fputs("--clean requires --yes; nothing was moved.\n", stderr)
+    exit(64)
+}
+
 func reportIssues(_ issues: [ScanIssue]) {
     guard !json, !issues.isEmpty else { return }
     fputs("\nScan issues:", stderr)
@@ -88,6 +105,54 @@ func reportIssues(_ issues: [ScanIssue]) {
         fputs("\n  \(issue.path): \(issue.message)", stderr)
     }
     fputs("\n", stderr)
+}
+
+func printJSON<T: Encodable>(_ value: T) {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    guard let data = try? encoder.encode(value) else { return }
+    print(String(decoding: data, as: UTF8.self))
+}
+
+func planText(_ plan: CleanupPlan) -> String {
+    var lines = ["Cleanup plan (read-only)", "========================"]
+    if plan.items.isEmpty {
+        lines.append("No findings selected.")
+    }
+    for entry in plan.items {
+        lines.append("\(entry.item.category.rawValue.padding(toLength: 14, withPad: " ", startingAt: 0)) \(entry.item.size.padding(toLength: 9, withPad: " ", startingAt: 0)) \(entry.item.path)")
+        let bytes = ByteCountFormatter.string(
+            fromByteCount: Int64(entry.inventory.estimatedAllocatedBytes), countStyle: .file
+        )
+        let device = entry.item.identity.device.map(String.init) ?? "?"
+        let inode = entry.item.identity.inode.map(String.init) ?? "?"
+        lines.append("  inventory: \(entry.inventory.fileCount) files, \(bytes); identity dev \(device), inode \(inode)")
+    }
+    lines.append("")
+    lines.append("Nothing has been moved.")
+    return lines.joined(separator: "\n")
+}
+
+func resultText(_ result: CleanupResult) -> String {
+    var lines = ["Cleanup result", "=============="]
+    if result.results.isEmpty {
+        lines.append("Nothing was moved.")
+    }
+    for entry in result.results {
+        switch entry.outcome {
+        case .moved:
+            let destination = entry.trashedPath.map { " -> \($0)" } ?? ""
+            lines.append("Moved  \(entry.path)\(destination)")
+        case .failed:
+            lines.append("Failed \(entry.path): \(entry.message)")
+        }
+    }
+    if result.cancelled {
+        lines.append("Cancelled; remaining items were not moved.")
+    }
+    lines.append("")
+    lines.append("Moved \(result.moved), failed \(result.failures).")
+    return lines.joined(separator: "\n")
 }
 
 if command == "--version-shelf" {
@@ -158,6 +223,59 @@ let configuration = ScanConfiguration(
     isCancelled: cancelledHandler
 )
 
+if command == "--plan" || command == "--clean" {
+    let plan = CleanupEngine.makePlan(selections: selections, configuration: configuration)
+
+    if !json && isatty(STDERR_FILENO) != 0 {
+        fputs("\r\u{1B}[K", stderr)
+    }
+
+    let blocking = command == "--clean"
+        ? CleanupEngine.executionIssues(for: plan)
+        : plan.issues
+
+    if !blocking.isEmpty {
+        let refused = CleanupPlan(
+            schemaVersion: plan.schemaVersion, items: plan.items,
+            issues: blocking, cancelled: plan.cancelled
+        )
+        if json {
+            printJSON(refused)
+        } else {
+            print(planText(refused))
+        }
+        reportIssues(blocking)
+        exit(plan.cancelled ? 130 : 1)
+    }
+
+    if command == "--plan" {
+        if json { printJSON(plan) } else { print(planText(plan)) }
+        reportIssues(plan.issues)
+        exit(0)
+    }
+
+    // Keep stdout a single JSON document; show the plan on stderr when asking.
+    if isatty(STDIN_FILENO) != 0 && isatty(STDERR_FILENO) != 0 {
+        fputs(planText(plan), stderr)
+        fputs("\nType 'yes' to move \(plan.items.count) item(s) to the Trash: ", stderr)
+        let answer = readLine()?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard answer == "yes" else {
+            fputs("\nCancelled; nothing was moved.\n", stderr)
+            exit(64)
+        }
+    } else if !json {
+        print(planText(plan))
+    }
+
+    let result = CleanupEngine.execute(plan: plan, configuration: configuration)
+    if json {
+        printJSON(result)
+    } else {
+        print(resultText(result))
+    }
+    exit(result.cancelled ? 130 : (result.failures == 0 ? 0 : 1))
+}
+
 let summary = ProjectPurgeScanner.scan(configuration)
 
 if !json && isatty(STDERR_FILENO) != 0 {
@@ -165,10 +283,7 @@ if !json && isatty(STDERR_FILENO) != 0 {
 }
 
 if json {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    let data = try encoder.encode(summary)
-    print(String(decoding: data, as: UTF8.self))
+    printJSON(summary)
 } else {
     print("Project Purge")
     print("=============")

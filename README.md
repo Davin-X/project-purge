@@ -1,13 +1,14 @@
 # Project Purge
 
-**Understand developer disk usage. Change nothing.**
+**Understand developer disk usage. Change nothing by default.**
 
 Project Purge is a macOS command-line tool that scans developer cache locations
-and project folders you point it at, then reports what it finds. This build is
-intentionally **read-only**: it does not move, trash, delete, archive, or
-restore any file.
+and project folders you point it at, then reports what it finds. Scanning and
+planning are read-only. `--clean` moves only explicitly selected build folders
+and package caches to the macOS Trash; it never permanently deletes, archives,
+or restores a file.
 
-> Evidence first. Cleanup is not part of this MVP.
+> Evidence first. Cleanup only on an explicit, revalidated selection.
 
 ## What it does
 
@@ -19,6 +20,8 @@ restore any file.
 - Groups findings under their repository (a directory with a `.git` child)
 - Reports each finding's path, category, evidence, and **estimated** allocated size
 - Suppresses nested findings: a reported artifact owns its descendants
+- Plans a move without touching files, then moves only what you explicitly select
+- Revalidates identity, file count, and bytes immediately before each move
 - Reports scan issues explicitly, including unreadable and missing explicit roots
 - Outputs text or JSON for automation
 - Lists older app copies and versioned installers as **read-only information**
@@ -31,6 +34,9 @@ Known limits:
 - Symlinks are never followed, in traversal or measurement.
 - Traversal stops at `--max-depth` (default 12) and `--max-entries`
   (default 1,000,000). Hitting either is reported and exits `1`.
+- Clean revalidation compares device, inode, creation date, file count, and
+  estimated bytes. It is a coarse inventory check, not a per-file manifest, and
+  a change between validation and the Trash move is still possible.
 
 ## Build
 
@@ -46,6 +52,8 @@ part of the Swift Package build and is not a shippable GUI.
 
 ```sh
 project-purge [--scan] [--root PATH]... [--max-depth N] [--max-entries N] [--json]
+project-purge --plan  --select PATH... [--root PATH]... [--json]
+project-purge --clean --select PATH... --yes [--root PATH]... [--json]
 project-purge [--version-shelf|--archived] [--json]
 ```
 
@@ -65,14 +73,36 @@ project-purge [--version-shelf|--archived] [--json]
 - Findings inside a directory with a `.git` child get a `project` reference;
   nested repositories override the outer repository. Cache buckets are ungrouped.
 
+### Plan and clean
+
+`--plan` and `--clean` take one or more `--select PATH` values. Each path must
+match exactly one current finding path reported by `--scan`; globs and "all" are
+not accepted.
+
+- `--plan` is read-only. It prints the selected findings, their identity, and
+  their inventory (file count and estimated bytes), then exits.
+- `--clean` prints the same plan and refuses without `--yes`. On a TTY it also
+  requires typing `yes`. On a non-TTY, `--yes` is the confirmation.
+- Only `.buildFolder` (for example `node_modules`, `target`) and `.packageCache`
+  findings may be moved in this build. Xcode caches, archives, simulator data,
+  device support, and Docker data are plan-only.
+- Immediately before each move, Project Purge rechecks the canonical path,
+  device, inode, creation date, file count, and estimated bytes. A mismatch
+  aborts that item, leaves it in place, and is reported as a failure.
+- Moves use the macOS Trash only. There is no permanent-delete fallback. If the
+  Trash move fails, the item is left in place and reported.
+- A scan issue, duplicate/unknown selection, or nested selection blocks the whole
+  clean before anything moves.
+- `--archive` and `--restore` remain disabled.
+
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
-| 0 | Scan completed with no issues and no limits hit |
-| 1 | Scan completed but has issues (unreadable/missing roots) or hit a limit |
+| 0 | Scan clean, plan printed, or all selected items moved |
+| 1 | Scan/plan issues or limits, blocked selection, revalidation abort, or a move failure |
 | 130 | Cancelled with SIGINT; a partial report is still printed |
-| 64 | Usage error, or a disabled command |
+| 64 | Usage error, disabled command, or `--clean` without `--yes` (or without a typed `yes`) |
 
 ### Output
 
@@ -104,6 +134,12 @@ include both traversal and size measurement, so cache-bucket scans do not report
 zero entries. In JSON mode, stdout stays valid JSON; human-readable issues go to
 stderr only in text mode.
 
+`--plan --json` prints `{ schemaVersion, items, issues, cancelled }`, where each
+item is `{ item, inventory }`. `--clean --json` prints one result object:
+`{ schemaVersion, results, cancelled }`, where each result carries `path`,
+`category`, `outcome` (`moved` or `failed`), `message`, and an optional
+`trashedPath`.
+
 ### Version Shelf
 
 `--version-shelf` reports older app copies and versioned installers. It is
@@ -113,8 +149,8 @@ with `candidates` and `issues` arrays.
 
 ## Disabled commands
 
-`--clean`, `--archive`, and `--restore` are disabled. Running them prints an
-explanation and exits `64`. They cannot touch files.
+`--archive` and `--restore` are disabled. Running them prints an explanation and
+exits `64`. They cannot touch files.
 
 ## Tests
 

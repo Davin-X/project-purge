@@ -1,6 +1,6 @@
 import Foundation
 
-public enum PurgeCategory: String, Sendable, Codable, CaseIterable {
+public enum PurgeCategory: String, Sendable, Codable, CaseIterable, Hashable {
     case buildFolder = "Build folder"
     case packageCache = "Package cache"
     case xcodeCache = "Xcode cache"
