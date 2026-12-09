@@ -47,9 +47,16 @@ project-purge --clean --select PATH... [--yes] [--root PATH]... [--max-depth N] 
 Text: one block per selected finding with path, category, size, identity, and
 the pre-move inventory fingerprint.
 
-JSON: `{ schemaVersion, plan: { selection, items }, issues }` where each item
-carries its `identity` and `inventory { fileCount, estimatedAllocatedBytes }`.
-Text and JSON use the same plan data.
+JSON: `{ schemaVersion, items, issues, cancelled }`, where each item is
+`{ item, inventory: { fileCount, estimatedAllocatedBytes } }`. Text and JSON
+use the same plan data.
+
+### Clean result output
+
+JSON: `{ schemaVersion, results, issues, cancelled }`, where each result carries
+`path`, `category`, `outcome` (`moved` or `failed`), `message`, and an optional
+`trashedPath`. A refused clean uses the same shape with every selected item
+marked `failed`.
 
 ## Revalidation
 
@@ -86,9 +93,12 @@ documented in output and README.
 - `--plan` calls no mover and changes nothing.
 - `--clean` without `--yes` refuses with `64`.
 - Path selected twice, nested selections, and unknown paths are rejected.
+- Scan issues from the plan scan block clean before anything moves.
 - Identity/inventory change between plan and execute aborts the move.
 - Mover failure produces a per-item failure and exit `1`.
-- Cancellation stops before the next item and exits `130`.
+- Cancellation stops before the next item and exits `130`, including during
+  revalidation.
+- Toolchain/config provider roots (`~/.cargo`, `~/.m2/repository`) are plan-only.
 - Search the source for `removeItem`/`unlink` in the execute path; none allowed.
 
 ## Out of scope
@@ -104,6 +114,8 @@ documented in output and README.
    revalidation.
 2. `--clean` requires `--yes`; a TTY also requires typing `yes`.
 3. Execute only `.buildFolder` and `.packageCache`. Xcode caches, archives,
-   simulator data, device support, and Docker data are plan-only.
+   simulator data, device support, and Docker data are plan-only. Provider
+   roots that hold toolchain binaries or credentials (`~/.cargo`,
+   `~/.m2/repository`) stay plan-only even though they share `.packageCache`.
 4. Production uses `FileManager.trashItem` only, behind a `TrashMoving`
    protocol so tests never touch the real Trash.

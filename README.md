@@ -80,12 +80,15 @@ match exactly one current finding path reported by `--scan`; globs and "all" are
 not accepted.
 
 - `--plan` is read-only. It prints the selected findings, their identity, and
-  their inventory (file count and estimated bytes), then exits.
+  their inventory (file count and estimated bytes), then exits. Plan-only paths
+  are marked.
 - `--clean` prints the same plan and refuses without `--yes`. On a TTY it also
   requires typing `yes`. On a non-TTY, `--yes` is the confirmation.
 - Only `.buildFolder` (for example `node_modules`, `target`) and `.packageCache`
   findings may be moved in this build. Xcode caches, archives, simulator data,
-  device support, and Docker data are plan-only.
+  device support, and Docker data are plan-only. Toolchain/config homes that
+  share the cache category (`~/.cargo`, `~/.m2/repository`) are also plan-only
+  because they hold binaries and credentials, not just caches.
 - Immediately before each move, Project Purge rechecks the canonical path,
   device, inode, creation date, file count, and estimated bytes. A mismatch
   aborts that item, leaves it in place, and is reported as a failure.
@@ -136,9 +139,10 @@ stderr only in text mode.
 
 `--plan --json` prints `{ schemaVersion, items, issues, cancelled }`, where each
 item is `{ item, inventory }`. `--clean --json` prints one result object:
-`{ schemaVersion, results, cancelled }`, where each result carries `path`,
-`category`, `outcome` (`moved` or `failed`), `message`, and an optional
-`trashedPath`.
+`{ schemaVersion, results, issues, cancelled }`, where each result carries
+`path`, `category`, `outcome` (`moved` or `failed`), `message`, and an optional
+`trashedPath`. A refused clean uses the same result shape, with every selected
+item marked `failed` and the blocking issues listed.
 
 ### Version Shelf
 

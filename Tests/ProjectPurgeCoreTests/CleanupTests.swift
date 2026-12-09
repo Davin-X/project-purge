@@ -47,6 +47,19 @@ private final class CancellationBox: @unchecked Sendable {
     }
 }
 
+/// Lets the execute loop enter, then cancels inside revalidation.
+private final class CancellingAfterFirstCheck: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        calls += 1
+        return calls > 1
+    }
+}
+
 final class CleanupTests: XCTestCase {
     private func withTemporaryDirectory(_ body: (URL) throws -> Void) throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -257,6 +270,88 @@ final class CleanupTests: XCTestCase {
             )
             XCTAssertTrue(mover.trashed.isEmpty)
             XCTAssertEqual(result.failures, plan.items.count)
+            XCTAssertEqual(result.issues, plan.issues)
+            XCTAssertFalse(result.cancelled)
+        }
+    }
+
+    func testPlanReportsScanIssuesAndCleanBlocks() throws {
+        try withTemporaryDirectory { root in
+            let target = root.appendingPathComponent("target")
+            try writeFile(target.appendingPathComponent("a.bin"))
+            let missing = root.deletingLastPathComponent()
+                .appendingPathComponent("missing-\(UUID().uuidString)")
+            let config = ScanConfiguration(
+                roots: [root, missing], rootsAreExplicit: true
+            )
+
+            let plan = CleanupEngine.makePlan(selections: [target.path], configuration: config)
+            XCTAssertEqual(plan.items.count, 1)
+            XCTAssertTrue(plan.issues.contains { $0.message == "Root does not exist." })
+
+            let mover = RecordingMover()
+            let result = CleanupEngine.execute(plan: plan, configuration: config, mover: mover)
+            XCTAssertTrue(mover.trashed.isEmpty)
+            XCTAssertEqual(result.results.map(\.outcome), [.failed])
+            XCTAssertFalse(result.issues.isEmpty)
+        }
+    }
+
+    func testToolchainHomesArePlanOnly() throws {
+        try withTemporaryDirectory { root in
+            let homes = [
+                root.appendingPathComponent(".cargo"),
+                root.appendingPathComponent(".m2/repository"),
+            ]
+            for home in homes {
+                try writeFile(home.appendingPathComponent("bin/tool"))
+                try writeFile(home.appendingPathComponent("credentials.toml"))
+                let config = configuration(home)
+                let plan = CleanupEngine.makePlan(
+                    selections: [home.path], configuration: config
+                )
+                XCTAssertEqual(plan.items.count, 1, home.path)
+                XCTAssertTrue(plan.issues.isEmpty, "\(plan.issues)")
+                guard let item = plan.items.first?.item else {
+                    return XCTFail("missing plan item for \(home.path)")
+                }
+                XCTAssertEqual(item.category, .packageCache)
+                XCTAssertFalse(CleanupEngine.isMoveable(item), home.path)
+                XCTAssertFalse(CleanupEngine.executionIssues(for: plan).isEmpty, home.path)
+
+                let mover = RecordingMover()
+                let result = CleanupEngine.execute(
+                    plan: plan, configuration: config, mover: mover
+                )
+                XCTAssertTrue(mover.trashed.isEmpty, home.path)
+                XCTAssertEqual(result.results.map(\.outcome), [.failed], home.path)
+                XCTAssertTrue(FileManager.default.fileExists(atPath: home.path), home.path)
+            }
+        }
+    }
+
+    func testCancellationDuringRevalidationReportsCancelled() throws {
+        try withTemporaryDirectory { root in
+            let target = root.appendingPathComponent("target")
+            try writeFile(target.appendingPathComponent("a.bin"))
+            let plan = CleanupEngine.makePlan(
+                selections: [target.path], configuration: configuration(root)
+            )
+            XCTAssertEqual(plan.items.count, 1)
+
+            let cancel = CancellingAfterFirstCheck()
+            let executeConfig = ScanConfiguration(
+                roots: [root], rootsAreExplicit: true,
+                isCancelled: { cancel.isCancelled }
+            )
+            let mover = RecordingMover()
+            let result = CleanupEngine.execute(
+                plan: plan, configuration: executeConfig, mover: mover
+            )
+
+            XCTAssertTrue(result.cancelled)
+            XCTAssertTrue(result.results.isEmpty)
+            XCTAssertTrue(mover.trashed.isEmpty)
         }
     }
 }

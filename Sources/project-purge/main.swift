@@ -127,6 +127,9 @@ func planText(_ plan: CleanupPlan) -> String {
         let device = entry.item.identity.device.map(String.init) ?? "?"
         let inode = entry.item.identity.inode.map(String.init) ?? "?"
         lines.append("  inventory: \(entry.inventory.fileCount) files, \(bytes); identity dev \(device), inode \(inode)")
+        if !CleanupEngine.isMoveable(entry.item) {
+            lines.append("  plan-only: this path will not be moved")
+        }
     }
     lines.append("")
     lines.append("Nothing has been moved.")
@@ -235,14 +238,18 @@ if command == "--plan" || command == "--clean" {
         : plan.issues
 
     if !blocking.isEmpty {
-        let refused = CleanupPlan(
-            schemaVersion: plan.schemaVersion, items: plan.items,
-            issues: blocking, cancelled: plan.cancelled
-        )
-        if json {
-            printJSON(refused)
+        if json && command == "--clean" {
+            printJSON(CleanupEngine.blocked(plan: plan, issues: blocking))
         } else {
-            print(planText(refused))
+            let refused = CleanupPlan(
+                schemaVersion: plan.schemaVersion, items: plan.items,
+                issues: blocking, cancelled: plan.cancelled
+            )
+            if json {
+                printJSON(refused)
+            } else {
+                print(planText(refused))
+            }
         }
         reportIssues(blocking)
         exit(plan.cancelled ? 130 : 1)

@@ -40,6 +40,17 @@ public enum RootProviders {
         let pathSuffix: String
         let category: PurgeCategory
         let evidence: String
+        /// False for roots that hold toolchain binaries or credentials, not
+        /// disposable caches. Those stay plan-only.
+        let isMoveable: Bool
+
+        init(pathSuffix: String, category: PurgeCategory, evidence: String,
+             isMoveable: Bool = true) {
+            self.pathSuffix = pathSuffix
+            self.category = category
+            self.evidence = evidence
+            self.isMoveable = isMoveable
+        }
     }
 
     // Longest suffixes first so a nested cache path is not shadowed.
@@ -67,20 +78,31 @@ public enum RootProviders {
         .init(pathSuffix: "/.gradle/caches",
               category: .packageCache, evidence: "configured package cache root"),
         .init(pathSuffix: "/.m2/repository",
-              category: .packageCache, evidence: "configured package cache root"),
+              category: .packageCache, evidence: "configured Maven repository (plan-only)",
+              isMoveable: false),
         .init(pathSuffix: "/.npm",
               category: .packageCache, evidence: "configured package cache root"),
         .init(pathSuffix: "/.cargo",
-              category: .packageCache, evidence: "configured package cache root"),
+              category: .packageCache, evidence: "configured Cargo home (plan-only)",
+              isMoveable: false),
         .init(pathSuffix: "/.cache",
               category: .packageCache, evidence: "configured cache root"),
     ]
 
-    public static func match(for url: URL) -> DetectorMatch? {
+    private static func provider(for url: URL) -> Provider? {
         let path = url.standardizedFileURL.path
-        for provider in providers where path.hasSuffix(provider.pathSuffix) {
-            return DetectorMatch(category: provider.category, evidence: provider.evidence)
+        return providers.first { path.hasSuffix($0.pathSuffix) }
+    }
+
+    public static func match(for url: URL) -> DetectorMatch? {
+        provider(for: url).map {
+            DetectorMatch(category: $0.category, evidence: $0.evidence)
         }
-        return nil
+    }
+
+    /// False only for a configured provider root that must not be trashed
+    /// (for example `~/.cargo`, which also holds `bin/` and credentials).
+    public static func isMoveable(_ url: URL) -> Bool {
+        provider(for: url)?.isMoveable ?? true
     }
 }

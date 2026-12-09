@@ -61,11 +61,14 @@ public struct CleanupResultItem: Sendable, Codable {
 public struct CleanupResult: Sendable, Codable {
     public let schemaVersion: Int
     public let results: [CleanupResultItem]
+    public let issues: [ScanIssue]
     public let cancelled: Bool
 
-    public init(schemaVersion: Int, results: [CleanupResultItem], cancelled: Bool) {
+    public init(schemaVersion: Int, results: [CleanupResultItem],
+                issues: [ScanIssue] = [], cancelled: Bool) {
         self.schemaVersion = schemaVersion
         self.results = results
+        self.issues = issues
         self.cancelled = cancelled
     }
 
@@ -106,6 +109,7 @@ public enum CleanupEngine {
         for limit in summary.scan.limitsHit {
             issues.append(ScanIssue(path: "", message: "\(limit) Plan may be incomplete."))
         }
+        issues.append(contentsOf: summary.issues)
 
         let byPath = Dictionary(
             summary.items.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first }
@@ -186,30 +190,46 @@ public enum CleanupEngine {
     /// Issues that block a `--clean` run before any move happens.
     public static func executionIssues(for plan: CleanupPlan) -> [ScanIssue] {
         var issues = plan.issues
-        for entry in plan.items where !cleanableCategories.contains(entry.item.category) {
-            issues.append(ScanIssue(
-                path: entry.item.path,
-                message: "\(entry.item.category.rawValue) is plan-only in this build; nothing was moved."
-            ))
+        for entry in plan.items {
+            if let reason = moveBlock(entry.item) {
+                issues.append(ScanIssue(
+                    path: entry.item.path,
+                    message: "\(reason); nothing was moved."
+                ))
+            }
         }
         return issues
+    }
+
+    /// Whether this exact finding may be moved. Category alone is not enough:
+    /// a toolchain/config home can share a cache category.
+    public static func isMoveable(_ item: PurgeItem) -> Bool {
+        moveBlock(item) == nil
+    }
+
+    /// A refusal result. Every planned item is reported as blocked and no mover
+    /// runs. `execute` returns this shape when the plan already has issues.
+    public static func blocked(plan: CleanupPlan, issues: [ScanIssue]) -> CleanupResult {
+        CleanupResult(
+            schemaVersion: plan.schemaVersion,
+            results: plan.items.map {
+                CleanupResultItem(
+                    path: $0.item.path, category: $0.item.category,
+                    outcome: .failed,
+                    message: "Blocked; nothing was moved.",
+                    trashedPath: nil
+                )
+            },
+            issues: issues,
+            cancelled: plan.cancelled
+        )
     }
 
     public static func execute(plan: CleanupPlan,
                                configuration: ScanConfiguration,
                                mover: TrashMoving = FileManagerTrashMover()) -> CleanupResult {
         guard plan.issues.isEmpty else {
-            let blocked = plan.items.map {
-                CleanupResultItem(
-                    path: $0.item.path, category: $0.item.category,
-                    outcome: .failed,
-                    message: "Plan has unresolved issues; nothing was moved.",
-                    trashedPath: nil
-                )
-            }
-            return CleanupResult(
-                schemaVersion: plan.schemaVersion, results: blocked, cancelled: false
-            )
+            return blocked(plan: plan, issues: plan.issues)
         }
 
         var results: [CleanupResultItem] = []
@@ -218,22 +238,28 @@ public enum CleanupEngine {
         for entry in plan.items {
             if configuration.isCancelled?() ?? false { cancelled = true; break }
 
-            if !cleanableCategories.contains(entry.item.category) {
+            if let reason = moveBlock(entry.item) {
                 results.append(CleanupResultItem(
                     path: entry.item.path, category: entry.item.category,
                     outcome: .failed,
-                    message: "\(entry.item.category.rawValue) is plan-only in this build.",
+                    message: "\(reason); nothing was moved.",
                     trashedPath: nil
                 ))
                 continue
             }
 
-            if let reason = revalidationFailure(for: entry, configuration: configuration) {
+            switch revalidate(for: entry, configuration: configuration) {
+            case .cancelled:
+                cancelled = true
+                break
+            case .failed(let reason):
                 results.append(CleanupResultItem(
                     path: entry.item.path, category: entry.item.category,
                     outcome: .failed, message: reason, trashedPath: nil
                 ))
                 continue
+            case .ok:
+                break
             }
 
             if configuration.isCancelled?() ?? false { cancelled = true; break }
@@ -261,17 +287,33 @@ public enum CleanupEngine {
 
     // MARK: - Internals
 
-    private static func revalidationFailure(
+    private enum RevalidationStatus {
+        case ok
+        case cancelled
+        case failed(String)
+    }
+
+    private static func moveBlock(_ item: PurgeItem) -> String? {
+        guard cleanableCategories.contains(item.category) else {
+            return "\(item.category.rawValue) is plan-only in this build"
+        }
+        guard RootProviders.isMoveable(URL(fileURLWithPath: item.path)) else {
+            return "This path is a toolchain or config home, plan-only in this build"
+        }
+        return nil
+    }
+
+    private static func revalidate(
         for entry: CleanupPlanItem, configuration: ScanConfiguration
-    ) -> String? {
+    ) -> RevalidationStatus {
         let url = URL(fileURLWithPath: entry.item.path)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
               isDirectory.boolValue else {
-            return "Path is no longer a directory."
+            return .failed("Path is no longer a directory.")
         }
         guard FindingIdentity.make(for: url) == entry.item.identity else {
-            return "Path identity changed since the plan."
+            return .failed("Path identity changed since the plan.")
         }
 
         var seenHardLinks = Set<FileKey>()
@@ -281,14 +323,14 @@ public enum CleanupEngine {
             seenHardLinks: &seenHardLinks, issues: &measurementIssues,
             isCancelled: configuration.isCancelled
         )
-        if measurement.cancelled { return "Revalidation was cancelled." }
-        if measurement.limitHit { return "Selection exceeds the measurement limit." }
-        if !measurementIssues.isEmpty { return "Could not fully read the selected path." }
+        if measurement.cancelled { return .cancelled }
+        if measurement.limitHit { return .failed("Selection exceeds the measurement limit.") }
+        if !measurementIssues.isEmpty { return .failed("Could not fully read the selected path.") }
         guard measurement.fileCount == entry.inventory.fileCount,
               measurement.allocatedBytes == entry.inventory.estimatedAllocatedBytes else {
-            return "Contents changed since the plan."
+            return .failed("Contents changed since the plan.")
         }
-        return nil
+        return .ok
     }
 
     private static func canonicalPath(_ raw: String) -> String {
