@@ -13,17 +13,57 @@ struct ProjectPurgeApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        // One window: every window would share the same scan and selection.
+        Window("Project Purge", id: "main") {
             MainView(model: model)
                 .frame(minWidth: 980, minHeight: 680)
+                .onAppear { applyAppearance(UserDefaults.standard.string(forKey: "appearance") ?? "system") }
         }
         .windowStyle(.titleBar)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Scan Projects") { model.scan() }
+                Button("Scan Again") { model.scan() }
                     .keyboardShortcut("r", modifiers: [.command])
             }
+            SidebarCommands()
+            CommandGroup(replacing: .help) {
+                Button("Project Purge on GitHub") {
+                    NSWorkspace.shared.open(URL(string: "https://github.com/Davin-X/project-purge")!)
+                }
+            }
         }
+
+        Settings {
+            SettingsView()
+        }
+    }
+}
+
+/// "system" follows macOS; "light" and "dark" force one theme for every window.
+@MainActor
+func applyAppearance(_ value: String) {
+    NSApp.appearance = switch value {
+    case "light": NSAppearance(named: .aqua)
+    case "dark": NSAppearance(named: .darkAqua)
+    default: nil
+    }
+}
+
+private struct SettingsView: View {
+    @AppStorage("appearance") private var appearance = "system"
+
+    var body: some View {
+        Form {
+            Picker("Appearance:", selection: $appearance) {
+                Text("System").tag("system")
+                Text("Light").tag("light")
+                Text("Dark").tag("dark")
+            }
+            .pickerStyle(.radioGroup)
+        }
+        .padding(20)
+        .frame(width: 320)
+        .onChange(of: appearance) { applyAppearance($0) }
     }
 }
 
@@ -149,7 +189,7 @@ private struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("PROJECT PURGE")
+            Text("CATEGORIES")
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 14)
@@ -171,8 +211,8 @@ private struct SidebarView: View {
             Spacer()
 
             HStack(spacing: 8) {
-                Circle().fill(.green).frame(width: 7, height: 7)
-                Text("Local scan")
+                Circle().fill(model.isScanning ? .orange : .green).frame(width: 7, height: 7)
+                Text(model.isScanning ? "Scanning…" : "Local scan, nothing leaves this Mac")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -239,7 +279,7 @@ private struct HeaderView: View {
                 if model.isScanning {
                     ProgressView().controlSize(.small)
                 } else {
-                    Label("Scan again", systemImage: "arrow.clockwise")
+                    Label("Scan Again", systemImage: "arrow.clockwise")
                 }
             }
             .buttonStyle(.bordered)
@@ -335,8 +375,18 @@ private struct ItemRow: View {
             .frame(width: 42, height: 42)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.name)
-                    .font(.system(size: 14, weight: .semibold))
+                HStack(spacing: 6) {
+                    Text(item.name)
+                        .font(.system(size: 14, weight: .semibold))
+                    if !model.moveableIDs.contains(item.id) {
+                        Text("Plan-only")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .overlay(Capsule().stroke(Color.secondary.opacity(0.5)))
+                    }
+                }
                 Text(item.detail)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
