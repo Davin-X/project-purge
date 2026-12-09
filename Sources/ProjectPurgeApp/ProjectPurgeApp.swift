@@ -19,7 +19,6 @@ struct ProjectPurgeApp: App {
                 .frame(minWidth: 980, minHeight: 680)
                 .onAppear { applyAppearance(UserDefaults.standard.string(forKey: "appearance") ?? "system") }
         }
-        .windowStyle(.titleBar)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Scan Again") { model.scan() }
@@ -243,6 +242,7 @@ private struct MainView: View {
                 ItemListView(items: model.visibleItems, model: model)
                 ActionBarView(model: model)
             }
+            .background(Color(nsColor: .windowBackgroundColor))
         }
         .searchable(text: $model.search, placement: .toolbar, prompt: "Search artifacts")
         .navigationTitle("Project Purge")
@@ -261,7 +261,6 @@ private struct MainView: View {
         } message: {
             Text(model.cleanupReport ?? "")
         }
-        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private var trashTitle: String {
@@ -312,74 +311,55 @@ private struct WarningsView: View {
 private struct SidebarView: View {
     @ObservedObject var model: AppModel
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("CATEGORIES")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 14)
-                .padding(.top, 18)
-
-            SidebarItem(title: "All findings", count: model.items.count,
-                        icon: "square.stack", color: .primary,
-                        isSelected: model.category == nil) { model.category = nil }
-
-            ForEach(PurgeCategory.allCases, id: \.self) { category in
-                let count = model.items.filter { $0.category == category }.count
-                SidebarItem(title: category.rawValue,
-                            count: count,
-                            icon: category.icon,
-                            color: category.color,
-                            isSelected: model.category == category) { model.category = category }
-            }
-
-            Spacer()
-
-            HStack(spacing: 8) {
-                Circle().fill(model.isScanning ? .orange : .green).frame(width: 7, height: 7)
-                Text(model.isScanning ? "Scanning…" : "Local scan, nothing leaves this Mac")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 16)
-        }
-        .frame(minWidth: 220)
+    /// List selection needs a non-nil tag for "All findings"; map it to category == nil.
+    private var selection: Binding<String?> {
+        Binding(
+            get: { model.category?.rawValue ?? "all" },
+            set: { model.category = $0.flatMap(PurgeCategory.init(rawValue:)) }
+        )
     }
 
-
-}
-
-private struct SidebarItem: View {
-    let title: String
-    let count: Int
-    let icon: String
-    let color: Color
-    let isSelected: Bool
-    let select: () -> Void
-
     var body: some View {
-        Button(action: select) {
+        List(selection: selection) {
+            Section("Categories") {
+                row("All findings", count: model.items.count, icon: "square.stack", color: .secondary)
+                    .tag("all")
+                ForEach(PurgeCategory.allCases, id: \.self) { category in
+                    row(category.rawValue,
+                        count: model.items.filter { $0.category == category }.count,
+                        icon: category.icon, color: category.color)
+                        .tag(category.rawValue)
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom) {
+            HStack(spacing: 8) {
+                Circle().fill(model.isScanning ? .orange : .green).frame(width: 7, height: 7)
+                Text(model.isScanning ? "Scanning…" : "Local scan only")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .navigationSplitViewColumnWidth(min: 220, ideal: 240)
+    }
+
+    private func row(_ title: String, count: Int, icon: String, color: Color) -> some View {
+        Label {
             HStack {
-                Image(systemName: icon)
-                    .foregroundStyle(color)
-                    .frame(width: 22)
                 Text(title)
                 Spacer()
                 Text(count == 0 ? "—" : "\(count)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .monospacedDigit()
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
-            .background(isSelected ? Color.accentColor.opacity(0.2) : .clear,
-                        in: RoundedRectangle(cornerRadius: 6))
+        } icon: {
+            Image(systemName: icon).foregroundStyle(color).frame(width: 18)
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 4)
-        .font(.system(size: 13))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
