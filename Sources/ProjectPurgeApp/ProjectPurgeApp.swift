@@ -110,6 +110,48 @@ final class AppModel: ObservableObject {
         return formatter.string(fromByteCount: Int64(bytes))
     }
 
+    @Published var isCleaning = false
+    @Published var confirmingTrash = false
+    /// Shown in an alert after a move; nil hides it.
+    @Published var cleanupReport: String?
+
+    /// Same path as `project-purge --clean`: rescan, re-check every selection, then move.
+    func moveSelectedToTrash() {
+        let paths = selectedItems.map(\.path)
+        guard !paths.isEmpty, !isCleaning, !isScanning else { return }
+        isCleaning = true
+        Task.detached { [weak self] in
+            let configuration = ScanConfiguration(roots: ScanConfiguration.defaultRoots(),
+                                                  rootsAreExplicit: false)
+            let plan = CleanupEngine.makePlan(selections: paths, configuration: configuration)
+            let blocking = CleanupEngine.executionIssues(for: plan)
+            let result = blocking.isEmpty
+                ? CleanupEngine.execute(plan: plan, configuration: configuration)
+                : CleanupEngine.blocked(plan: plan, issues: blocking)
+            let report = AppModel.report(result)
+            await MainActor.run {
+                guard let self else { return }
+                self.isCleaning = false
+                self.selectedIDs.removeAll()
+                self.cleanupReport = report
+                self.scan()
+            }
+        }
+    }
+
+    nonisolated static func report(_ result: CleanupResult) -> String {
+        var lines: [String] = []
+        if !result.issues.isEmpty {
+            lines.append("Nothing was moved:")
+            lines += result.issues.map { $0.path.isEmpty ? $0.message : "\($0.path): \($0.message)" }
+        } else {
+            lines.append("\(result.moved) moved to the Trash.")
+            lines += result.results.filter { $0.outcome == .failed }.map { "\($0.path): \($0.message)" }
+            if result.cancelled { lines.append("Stopped before all items were moved.") }
+        }
+        return lines.joined(separator: "\n")
+    }
+
     func scan() {
         guard !isScanning else { return }
         isScanning = true
@@ -151,7 +193,37 @@ private struct MainView: View {
         }
         .searchable(text: $model.search, placement: .toolbar, prompt: "Search artifacts")
         .navigationTitle("Project Purge")
+        .alert(trashTitle, isPresented: $model.confirmingTrash) {
+            Button("Cancel", role: .cancel) {}
+                .keyboardShortcut(.defaultAction)
+            Button("Move to Trash", role: .destructive) { model.moveSelectedToTrash() }
+        } message: {
+            Text(trashMessage)
+        }
+        .alert("Move to Trash", isPresented: Binding(
+            get: { model.cleanupReport != nil },
+            set: { if !$0 { model.cleanupReport = nil } }
+        )) {
+            Button("OK") {}
+        } message: {
+            Text(model.cleanupReport ?? "")
+        }
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var trashTitle: String {
+        let n = model.selectedIDs.count
+        return n == 1 ? "Move 1 item to the Trash?" : "Move \(n) items to the Trash?"
+    }
+
+    private var trashMessage: String {
+        let names = model.selectedItems.prefix(5).map { "• \($0.name)  \($0.detail)" }
+        let more = model.selectedItems.count > 5 ? ["• and \(model.selectedItems.count - 5) more"] : []
+        return (names + more + ["",
+            "About \(model.estimatedSelectedSize) will move to the Trash. "
+            + "Tools rebuild these folders when needed, which can take time and network. "
+            + "You can put items back from the Trash until you empty it."
+        ]).joined(separator: "\n")
     }
 }
 
@@ -365,7 +437,7 @@ private struct ItemRow: View {
             .labelsHidden()
             .accessibilityLabel("Select \(item.name)")
             .disabled(!model.moveableIDs.contains(item.id))
-            .help(model.moveableIDs.contains(item.id) ? "Select to include in a plan" : "Plan-only: the CLI will not move this")
+            .help(model.moveableIDs.contains(item.id) ? "Select to move to the Trash" : "Plan-only: Project Purge will not move this")
 
             ZStack {
                 RoundedRectangle(cornerRadius: 9)
@@ -468,9 +540,12 @@ private struct ActionBarView: View {
                     .font(.system(size: 16, weight: .bold))
             }
             Spacer()
-            Label("Read-only in this build — use the CLI to plan/clean", systemImage: "lock")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if model.isCleaning {
+                ProgressView().controlSize(.small)
+                Text("Moving to Trash…").font(.caption).foregroundStyle(.secondary)
+            }
+            Button("Move to Trash…", role: .destructive) { model.confirmingTrash = true }
+                .disabled(model.selectedIDs.isEmpty || model.isCleaning || model.isScanning)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 14)

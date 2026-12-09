@@ -66,13 +66,14 @@ only. It is not notarized, so it is not meant to be copied to other Macs yet.
 ```sh
 swift build
 swift run project-purge --scan
-swift run ProjectPurgeApp   # read-only GUI reporter
+swift run ProjectPurgeApp   # GUI: browse findings, move selected ones to the Trash
 ```
 
 The SwiftUI app in `Sources/ProjectPurgeApp` is a real SwiftPM target. It scans
 the default roots, shows findings with evidence and scan warnings, and labels
-all sizes as estimates. It does not move files; use the CLI `--plan`/`--clean`
-flow for that.
+all sizes as estimates. **Move to Trash…** asks for confirmation, then runs the
+same checks as `--clean` (fresh rescan, plan-only items refused) before moving
+the selected findings to the Trash.
 
 ## CLI
 
