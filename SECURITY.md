@@ -1,0 +1,21 @@
+# Security Policy
+
+## Reporting a vulnerability
+
+Please report suspected vulnerabilities privately through GitHub's private
+vulnerability reporting on this repository rather than opening a public issue.
+
+Include the Project Purge version or commit, the command or screen that
+triggers the problem, and what file operation you expected versus what
+happened. Reports about unintended file moves, deletions, or path handling
+are especially important: Project Purge's core promise is that it never
+permanently deletes a file and only moves explicitly selected findings to the
+Trash after revalidation (see `docs/BATCH3_SCOPE.md`).
+
+There is no published response-time commitment yet. If the repository has no
+private reporting enabled, open a public issue with a minimal, non-sensitive
+reproduction (paths and file contents from your machine are not needed).
+
+## Supported versions
+
+Only the latest commit on the default branch is supported.
