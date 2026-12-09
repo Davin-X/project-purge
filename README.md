@@ -51,6 +51,16 @@ swift build -c release
 cp .build/release/project-purge /usr/local/bin/   # optional: put the CLI on your PATH
 ```
 
+To build the app as `Project Purge.app`:
+
+```sh
+./scripts/build-app.sh
+open ".build/app/Project Purge.app"   # or drag it into /Applications
+```
+
+The bundle is ad-hoc signed for your own Mac and built for its architecture
+only. It is not notarized, so it is not meant to be copied to other Macs yet.
+
 ## Build and run from source
 
 ```sh
@@ -62,7 +72,7 @@ swift run ProjectPurgeApp   # read-only GUI reporter
 The SwiftUI app in `Sources/ProjectPurgeApp` is a real SwiftPM target. It scans
 the default roots, shows findings with evidence and scan warnings, and labels
 all sizes as estimates. It does not move files; use the CLI `--plan`/`--clean`
-flow for that. Not a signed/universal app bundle yet.
+flow for that.
 
 ## CLI
 
