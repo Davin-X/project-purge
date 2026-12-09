@@ -199,7 +199,10 @@ private struct SidebarView: View {
                         icon: "square.stack", color: .primary,
                         isSelected: model.category == nil) { model.category = nil }
 
-            ForEach(PurgeCategory.allCases, id: \.self) { category in
+            // Empty categories stay hidden unless they are the active filter.
+            ForEach(PurgeCategory.allCases.filter { c in
+                c == model.category || model.items.contains { $0.category == c }
+            }, id: \.self) { category in
                 let count = model.items.filter { $0.category == category }.count
                 SidebarItem(title: category.rawValue,
                             count: count,
@@ -295,11 +298,10 @@ private struct StatusStripView: View {
     var body: some View {
         HStack {
             let visible = model.visibleItems
-            SummaryPill(title: "Found", value: visible.count.description, color: .blue)
+            SummaryPill(title: "Found", value: visible.count.description)
             SummaryPill(title: "Total (est.)",
-                        value: AppModel.size(visible.reduce(0) { $0 + $1.estimatedAllocatedBytes }),
-                        color: .blue)
-            SummaryPill(title: "Selected (est.)", value: model.estimatedSelectedSize, color: .mint)
+                        value: AppModel.size(visible.reduce(0) { $0 + $1.estimatedAllocatedBytes }))
+            SummaryPill(title: "Selected (est.)", value: model.estimatedSelectedSize)
             Spacer()
         }
         .padding(.horizontal, 24)
@@ -310,11 +312,9 @@ private struct StatusStripView: View {
 private struct SummaryPill: View {
     let title: String
     let value: String
-    let color: Color
 
     var body: some View {
         HStack(spacing: 8) {
-            Circle().fill(color).frame(width: 7, height: 7)
             Text(title).foregroundStyle(.secondary)
             Text(value).fontWeight(.semibold)
         }
@@ -363,6 +363,7 @@ private struct ItemRow: View {
             ))
             .toggleStyle(.checkbox)
             .labelsHidden()
+            .accessibilityLabel("Select \(item.name)")
             .disabled(!model.moveableIDs.contains(item.id))
             .help(model.moveableIDs.contains(item.id) ? "Select to include in a plan" : "Plan-only: the CLI will not move this")
 
@@ -391,15 +392,17 @@ private struct ItemRow: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(item.path)
                 if !item.evidence.isEmpty {
                     Text(item.evidence)
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 if let project = item.project {
                     Text("project: \(project.name)")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -458,7 +461,7 @@ private struct ActionBarView: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.selectedIDs.count == 1 ? "1 item selected" : "\(model.selectedIDs.count) items selected")
+                Text(model.selectedIDs.count == 1 ? "1 item selected, estimated" : "\(model.selectedIDs.count) items selected, estimated")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(model.estimatedSelectedSize)

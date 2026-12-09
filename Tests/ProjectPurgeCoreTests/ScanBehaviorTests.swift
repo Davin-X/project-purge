@@ -79,7 +79,7 @@ final class ScanBehaviorTests: XCTestCase {
             for: URL(fileURLWithPath: "/Users/test/Library/Containers/com.docker.docker")
         )
         XCTAssertEqual(match?.category, .containerData)
-        XCTAssertEqual(match?.evidence, "configured Docker data root")
+        XCTAssertEqual(match?.evidence, "Docker data")
     }
 
     func testDefaultRootsCoverDeveloperFamilies() {
