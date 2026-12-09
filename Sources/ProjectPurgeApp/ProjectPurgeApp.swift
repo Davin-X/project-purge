@@ -436,7 +436,10 @@ private struct ItemListView: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 8) {
-                if items.isEmpty && !model.isScanning {
+                if items.isEmpty && model.isScanning {
+                    ProgressView("Scanning…")
+                        .padding(.top, 90)
+                } else if items.isEmpty {
                     EmptyStateView(filtered: !model.items.isEmpty, model: model)
                         .padding(.top, 90)
                 } else {
