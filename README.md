@@ -43,10 +43,13 @@ Known limits:
 ```sh
 swift build
 swift run project-purge --scan
+swift run ProjectPurgeApp   # read-only GUI reporter
 ```
 
-The SwiftUI source in `Sources/ProjectPurgeApp` is prototype material. It is not
-part of the Swift Package build and is not a shippable GUI.
+The SwiftUI app in `Sources/ProjectPurgeApp` is a real SwiftPM target. It scans
+the default roots, shows findings with evidence and scan warnings, and labels
+all sizes as estimates. It does not move files; use the CLI `--plan`/`--clean`
+flow for that. Not a signed/universal app bundle yet.
 
 ## CLI
 

@@ -7,10 +7,12 @@ let package = Package(
     products: [
         .library(name: "ProjectPurgeCore", targets: ["ProjectPurgeCore"]),
         .executable(name: "project-purge", targets: ["project-purge"]),
+        .executable(name: "ProjectPurgeApp", targets: ["ProjectPurgeApp"]),
     ],
     targets: [
         .target(name: "ProjectPurgeCore"),
         .executableTarget(name: "project-purge", dependencies: ["ProjectPurgeCore"]),
+        .executableTarget(name: "ProjectPurgeApp", dependencies: ["ProjectPurgeCore"]),
         .testTarget(name: "ProjectPurgeCoreTests", dependencies: ["ProjectPurgeCore"]),
     ]
 )

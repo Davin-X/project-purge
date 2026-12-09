@@ -4,12 +4,11 @@ import ProjectPurgeCore
 
 @main
 struct ProjectPurgeApp: App {
-    @StateObject private var model = AppModel()
+    let model = AppModel()
 
     var body: some Scene {
         WindowGroup {
-            MainView()
-                .environmentObject(model)
+            MainView(model: model)
                 .frame(minWidth: 980, minHeight: 680)
         }
         .windowStyle(.titleBar)
@@ -25,6 +24,10 @@ struct ProjectPurgeApp: App {
 @MainActor
 final class AppModel: ObservableObject {
     @Published var items: [PurgeItem] = []
+    @Published var issues: [ScanIssue] = []
+    @Published var limitsHit: [String] = []
+    @Published var wasCancelled = false
+    @Published var search = ""
     @Published var selectedIDs = Set<FindingIdentity>()
     @Published var isScanning = false
     @Published var lastAction = ""
@@ -35,21 +38,31 @@ final class AppModel: ObservableObject {
         items.filter { selectedIDs.contains($0.id) }
     }
 
-    var reclaimableBytes: UInt64 {
+    var estimatedSelectedBytes: UInt64 {
         selectedItems.reduce(0) { $0 + $1.sizeBytes }
     }
 
-    var reclaimableSize: String {
-        ByteCountFormatter.string(fromByteCount: Int64(reclaimableBytes), countStyle: .file)
+    var estimatedSelectedSize: String {
+        ByteCountFormatter.string(fromByteCount: Int64(estimatedSelectedBytes), countStyle: .file)
+    }
+
+    var totalEstimatedSize: String {
+        let bytes = items.reduce(0) { $0 + $1.sizeBytes }
+        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 
     func scan() {
+        guard !isScanning else { return }
         isScanning = true
         Task.detached { [weak self] in
             let summary = ProjectPurgeScanner.scan()
             await MainActor.run {
                 self?.items = summary.items
-                self?.selectedIDs = []
+                self?.issues = summary.issues
+                self?.limitsHit = summary.scan.limitsHit
+                self?.wasCancelled = summary.scan.cancelled
+                // Keep only selections whose finding identity survived the rescan.
+                self?.selectedIDs.formIntersection(Set(summary.items.map(\.id)))
                 self?.isScanning = false
                 let issueNote = summary.issues.isEmpty ? "" : " — \(summary.issues.count) scan issue(s)"
                 self?.lastAction = summary.items.isEmpty
@@ -61,35 +74,64 @@ final class AppModel: ObservableObject {
 }
 
 private struct MainView: View {
-    @EnvironmentObject var model: AppModel
-    @State private var search = ""
+    @ObservedObject var model: AppModel
 
     private var filteredItems: [PurgeItem] {
         model.items.filter { item in
-            search.isEmpty ||
-            item.name.localizedCaseInsensitiveContains(search) ||
-            item.path.localizedCaseInsensitiveContains(search)
+            model.search.isEmpty ||
+            item.name.localizedCaseInsensitiveContains(model.search) ||
+            item.path.localizedCaseInsensitiveContains(model.search)
         }
     }
 
     var body: some View {
         NavigationSplitView {
-            SidebarView()
+            SidebarView(model: model)
         } detail: {
-            VStack(spacing: 0) {
-                HeaderView(search: $search)
-                StatusStripView()
-                ItemListView(items: filteredItems)
-                ActionBarView()
+            VStack(alignment: .leading, spacing: 0) {
+                HeaderView(model: model)
+                StatusStripView(model: model)
+                WarningsView(model: model)
+                ItemListView(items: filteredItems, model: model)
+                ActionBarView(model: model)
             }
         }
-        .searchable(text: $search, placement: .toolbar)
+        .searchable(text: $model.search, placement: .toolbar)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 
+private struct WarningsView: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        if !model.issues.isEmpty || !model.limitsHit.isEmpty || model.wasCancelled {
+            VStack(alignment: .leading, spacing: 4) {
+                if model.wasCancelled {
+                    Text("Scan cancelled; results are partial.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(model.limitsHit, id: \.self) { limit in
+                    Text(limit)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(model.issues, id: \.self) { issue in
+                    Text("\(issue.path): \(issue.message)")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 10)
+        }
+    }
+}
+
 private struct SidebarView: View {
-    @EnvironmentObject var model: AppModel
+    @ObservedObject var model: AppModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -175,8 +217,7 @@ private struct SidebarItem: View {
 }
 
 private struct HeaderView: View {
-    @EnvironmentObject var model: AppModel
-    @Binding var search: String
+    @ObservedObject var model: AppModel
 
     var body: some View {
         HStack(alignment: .center) {
@@ -188,7 +229,7 @@ private struct HeaderView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            TextField("Search artifacts", text: $search)
+            TextField("Search artifacts", text: $model.search)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 220)
             Button {
@@ -208,12 +249,13 @@ private struct HeaderView: View {
 }
 
 private struct StatusStripView: View {
-    @EnvironmentObject var model: AppModel
+    @ObservedObject var model: AppModel
 
     var body: some View {
         HStack {
             SummaryPill(title: "Found", value: model.items.count.description, color: .blue)
-            SummaryPill(title: "Selected", value: model.reclaimableSize, color: .mint)
+            SummaryPill(title: "Total (est.)", value: model.totalEstimatedSize, color: .blue)
+            SummaryPill(title: "Selected (est.)", value: model.estimatedSelectedSize, color: .mint)
             Spacer()
         }
         .padding(.horizontal, 24)
@@ -241,8 +283,8 @@ private struct SummaryPill: View {
 }
 
 private struct ItemListView: View {
-    @EnvironmentObject var model: AppModel
     let items: [PurgeItem]
+    @ObservedObject var model: AppModel
 
     var body: some View {
         ScrollView {
@@ -252,8 +294,7 @@ private struct ItemListView: View {
                         .padding(.top, 90)
                 } else {
                     ForEach(items) { item in
-                        ItemRow(item: item)
-                            .environmentObject(model)
+                        ItemRow(model: model, item: item)
                     }
                 }
             }
@@ -264,7 +305,7 @@ private struct ItemListView: View {
 }
 
 private struct ItemRow: View {
-    @EnvironmentObject var model: AppModel
+    @ObservedObject var model: AppModel
     let item: PurgeItem
 
     var body: some View {
@@ -294,6 +335,18 @@ private struct ItemRow: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                if !item.evidence.isEmpty {
+                    Text(item.evidence)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if let project = item.project {
+                    Text("project: \(project.name)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
 
             Spacer()
@@ -352,16 +405,16 @@ private struct EmptyStateView: View {
                     .font(.system(size: 32, weight: .bold))
                     .foregroundStyle(.green)
             }
-            Text("Nothing to purge")
+            Text("No findings")
                 .font(.title3.bold())
-            Text("Project Purge did not find recoverable developer artifacts.")
+            Text("Project Purge did not find developer artifacts.")
                 .foregroundStyle(.secondary)
         }
     }
 }
 
 private struct ActionBarView: View {
-    @EnvironmentObject var model: AppModel
+    @ObservedObject var model: AppModel
 
     var body: some View {
         HStack {
@@ -369,11 +422,11 @@ private struct ActionBarView: View {
                 Text("\(model.selectedIDs.count) items selected")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text(model.reclaimableSize)
+                Text(model.estimatedSelectedSize)
                     .font(.system(size: 16, weight: .bold))
             }
             Spacer()
-            Label("Read-only — no files are changed", systemImage: "lock")
+            Label("Read-only in this build — use the CLI to plan/clean", systemImage: "lock")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
