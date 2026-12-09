@@ -6,6 +6,12 @@ import ProjectPurgeCore
 struct ProjectPurgeApp: App {
     let model = AppModel()
 
+    init() {
+        // Unbundled SwiftPM executables start without a Dock icon or focus; make it a normal app.
+        NSApplication.shared.setActivationPolicy(.regular)
+        DispatchQueue.main.async { NSApplication.shared.activate(ignoringOtherApps: true) }
+    }
+
     var body: some Scene {
         WindowGroup {
             MainView(model: model)
@@ -29,6 +35,8 @@ final class AppModel: ObservableObject {
     @Published var wasCancelled = false
     @Published var search = ""
     @Published var selectedIDs = Set<FindingIdentity>()
+    /// Findings the CLI may move; the rest are plan-only and cannot be selected.
+    @Published var moveableIDs = Set<FindingIdentity>()
     @Published var isScanning = false
     @Published var lastAction = ""
 
@@ -56,13 +64,15 @@ final class AppModel: ObservableObject {
         isScanning = true
         Task.detached { [weak self] in
             let summary = ProjectPurgeScanner.scan()
+            let moveable = Set(summary.items.filter(CleanupEngine.isMoveable).map(\.id))
             await MainActor.run {
+                self?.moveableIDs = moveable
                 self?.items = summary.items
                 self?.issues = summary.issues
                 self?.limitsHit = summary.scan.limitsHit
                 self?.wasCancelled = summary.scan.cancelled
                 // Keep only selections whose finding identity survived the rescan.
-                self?.selectedIDs.formIntersection(Set(summary.items.map(\.id)))
+                self?.selectedIDs.formIntersection(moveable)
                 self?.isScanning = false
                 let issueNote = summary.issues.isEmpty ? "" : " — \(summary.issues.count) scan issue(s)"
                 self?.lastAction = summary.items.isEmpty
@@ -96,7 +106,8 @@ private struct MainView: View {
                 ActionBarView(model: model)
             }
         }
-        .searchable(text: $model.search, placement: .toolbar)
+        .searchable(text: $model.search, placement: .toolbar, prompt: "Search artifacts")
+        .navigationTitle("Project Purge")
         .background(Color(nsColor: .windowBackgroundColor))
     }
 }
@@ -229,9 +240,6 @@ private struct HeaderView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            TextField("Search artifacts", text: $model.search)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 220)
             Button {
                 model.scan()
             } label: {
@@ -319,6 +327,8 @@ private struct ItemRow: View {
             ))
             .toggleStyle(.checkbox)
             .labelsHidden()
+            .disabled(!model.moveableIDs.contains(item.id))
+            .help(model.moveableIDs.contains(item.id) ? "Select to include in a plan" : "Plan-only: the CLI will not move this")
 
             ZStack {
                 RoundedRectangle(cornerRadius: 9)
