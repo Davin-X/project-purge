@@ -60,7 +60,30 @@ private final class CancellingAfterFirstCheck: @unchecked Sendable {
     }
 }
 
+/// Cancels exactly once, on the second check, then clears again.
+private final class CancelOnceOnSecondCheck: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        calls += 1
+        return calls == 2
+    }
+}
+
 final class CleanupTests: XCTestCase {
+    private func git(_ arguments: [String], in directory: URL) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = ["-C", directory.path] + arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, "git \(arguments)")
+    }
     private func withTemporaryDirectory(_ body: (URL) throws -> Void) throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("project-purge-clean-\(UUID().uuidString)", isDirectory: true)
@@ -352,6 +375,83 @@ final class CleanupTests: XCTestCase {
             XCTAssertTrue(result.cancelled)
             XCTAssertTrue(result.results.isEmpty)
             XCTAssertTrue(mover.trashed.isEmpty)
+        }
+    }
+
+    func testCancelledRevalidationStopsEvenIfCancelClears() throws {
+        try withTemporaryDirectory { root in
+            let target = root.appendingPathComponent("target")
+            try writeFile(target.appendingPathComponent("a.bin"))
+            let plan = CleanupEngine.makePlan(
+                selections: [target.path], configuration: configuration(root)
+            )
+            let cancel = CancelOnceOnSecondCheck()
+            let config = ScanConfiguration(
+                roots: [root], rootsAreExplicit: true, isCancelled: { cancel.isCancelled }
+            )
+            let mover = RecordingMover()
+            let result = CleanupEngine.execute(plan: plan, configuration: config, mover: mover)
+            XCTAssertTrue(result.cancelled)
+            XCTAssertTrue(mover.trashed.isEmpty)
+        }
+    }
+
+    func testGitTrackedFolderIsPlanOnly() throws {
+        try withTemporaryDirectory { root in
+            try git(["init", "-q"], in: root)
+            let dist = root.appendingPathComponent("dist")
+            try writeFile(dist.appendingPathComponent("index.js"))
+            try git(["add", "dist/index.js"], in: root)
+
+            let plan = CleanupEngine.makePlan(
+                selections: [dist.path], configuration: configuration(root)
+            )
+            XCTAssertEqual(plan.items.count, 1)
+            XCTAssertFalse(CleanupEngine.isMoveable(plan.items[0].item))
+            let mover = RecordingMover()
+            let result = CleanupEngine.execute(
+                plan: plan, configuration: configuration(root), mover: mover
+            )
+            XCTAssertTrue(mover.trashed.isEmpty)
+            XCTAssertEqual(result.results.map(\.outcome), [.failed])
+        }
+    }
+
+    func testUntrackedBuildFolderInRepoIsMoveable() throws {
+        try withTemporaryDirectory { root in
+            try git(["init", "-q"], in: root)
+            let target = root.appendingPathComponent("target")
+            try writeFile(target.appendingPathComponent("a.bin"))
+
+            let plan = CleanupEngine.makePlan(
+                selections: [target.path], configuration: configuration(root)
+            )
+            XCTAssertNotNil(plan.items.first?.item.project)
+            let mover = RecordingMover()
+            let result = CleanupEngine.execute(
+                plan: plan, configuration: configuration(root), mover: mover
+            )
+            XCTAssertEqual(result.results.map(\.outcome), [.moved])
+        }
+    }
+
+    func testUnrelatedScanIssueDoesNotBlockPlan() throws {
+        try withTemporaryDirectory { root in
+            let target = root.appendingPathComponent("target")
+            try writeFile(target.appendingPathComponent("a.bin"))
+            let locked = root.appendingPathComponent("locked")
+            try writeFile(locked.appendingPathComponent("inner/x"))
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+            defer {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
+            }
+
+            XCTAssertFalse(ProjectPurgeScanner.scan(customRoots: [root]).issues.isEmpty)
+            let plan = CleanupEngine.makePlan(
+                selections: [target.path], configuration: configuration(root)
+            )
+            XCTAssertTrue(plan.issues.isEmpty, "\(plan.issues)")
+            XCTAssertEqual(plan.items.count, 1)
         }
     }
 }

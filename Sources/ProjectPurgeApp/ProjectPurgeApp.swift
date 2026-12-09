@@ -39,7 +39,7 @@ final class AppModel: ObservableObject {
     }
 
     var estimatedSelectedBytes: UInt64 {
-        selectedItems.reduce(0) { $0 + $1.sizeBytes }
+        selectedItems.reduce(0) { $0 + $1.estimatedAllocatedBytes }
     }
 
     var estimatedSelectedSize: String {
@@ -47,7 +47,7 @@ final class AppModel: ObservableObject {
     }
 
     var totalEstimatedSize: String {
-        let bytes = items.reduce(0) { $0 + $1.sizeBytes }
+        let bytes = items.reduce(0) { $0 + $1.estimatedAllocatedBytes }
         return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 

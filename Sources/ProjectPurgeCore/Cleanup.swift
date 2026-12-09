@@ -109,7 +109,16 @@ public enum CleanupEngine {
         for limit in summary.scan.limitsHit {
             issues.append(ScanIssue(path: "", message: "\(limit) Plan may be incomplete."))
         }
-        issues.append(contentsOf: summary.issues)
+        // Only issues that touch a selection, or a root the user passed, block this plan.
+        let selected = selections.map(canonicalPath)
+        let rootPaths = Set(configuration.roots.flatMap { [$0.path, $0.standardizedFileURL.path] })
+        issues.append(contentsOf: summary.issues.filter { issue in
+            if issue.path.isEmpty || rootPaths.contains(issue.path) { return true }
+            let path = canonicalPath(issue.path)
+            return selected.contains {
+                $0 == path || isDescendant(path, of: $0) || isDescendant($0, of: path)
+            }
+        })
 
         let byPath = Dictionary(
             summary.items.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first }
@@ -235,7 +244,7 @@ public enum CleanupEngine {
         var results: [CleanupResultItem] = []
         var cancelled = false
 
-        for entry in plan.items {
+        items: for entry in plan.items {
             if configuration.isCancelled?() ?? false { cancelled = true; break }
 
             if let reason = moveBlock(entry.item) {
@@ -251,7 +260,7 @@ public enum CleanupEngine {
             switch revalidate(for: entry, configuration: configuration) {
             case .cancelled:
                 cancelled = true
-                break
+                break items
             case .failed(let reason):
                 results.append(CleanupResultItem(
                     path: entry.item.path, category: entry.item.category,
@@ -300,7 +309,25 @@ public enum CleanupEngine {
         guard RootProviders.isMoveable(URL(fileURLWithPath: item.path)) else {
             return "This path is a toolchain or config home, plan-only in this build"
         }
+        if let project = item.project, !hasNoGitTrackedFiles(item.path, in: project.root) {
+            return "This path holds files tracked by git (or git could not check), plan-only"
+        }
         return nil
+    }
+
+    /// True only when git runs cleanly and lists no tracked file under `path`.
+    /// Any failure (no git, broken repo) counts as tracked, so the move is refused.
+    private static func hasNoGitTrackedFiles(_ path: String, in repository: String) -> Bool {
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = ["-C", repository, "ls-files", "-z", "--", path]
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return false }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return process.terminationStatus == 0 && data.isEmpty
     }
 
     private static func revalidate(

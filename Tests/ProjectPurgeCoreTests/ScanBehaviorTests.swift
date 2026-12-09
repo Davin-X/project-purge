@@ -362,4 +362,17 @@ final class ScanBehaviorTests: XCTestCase {
             XCTAssertEqual(first?.identity, second?.identity)
         }
     }
+
+    func testSymlinkedRootIsReportedNotSilentlyEmpty() throws {
+        try withTemporaryDirectory { root in
+            let real = root.appendingPathComponent("real")
+            try writeFile(real.appendingPathComponent("target/a.o"))
+            let link = root.appendingPathComponent("link")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+
+            let summary = ProjectPurgeScanner.scan(customRoots: [link])
+            XCTAssertTrue(summary.items.isEmpty)
+            XCTAssertTrue(summary.issues.contains { $0.message.contains("symlink") })
+        }
+    }
 }

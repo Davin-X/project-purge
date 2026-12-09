@@ -50,9 +50,6 @@ public struct PurgeItem: Identifiable, Sendable, Codable {
 
     public var id: FindingIdentity { identity }
 
-    /// Backwards-compatible alias for the estimated allocated size.
-    public var sizeBytes: UInt64 { estimatedAllocatedBytes }
-
     public var size: String {
         ByteCountFormatter.string(fromByteCount: Int64(estimatedAllocatedBytes), countStyle: .file)
     }
@@ -186,9 +183,7 @@ public enum ProjectPurgeScanner {
         return (kept, skipped)
     }
 
-    public static func scan(customRoots: [URL]? = nil,
-                            configuration: ScanConfiguration? = nil) -> PurgeScanSummary {
-        if let configuration { return scan(configuration) }
+    public static func scan(customRoots: [URL]? = nil) -> PurgeScanSummary {
         let roots = customRoots ?? ScanConfiguration.defaultRoots()
         return scan(ScanConfiguration(roots: roots, rootsAreExplicit: customRoots != nil))
     }
@@ -281,6 +276,14 @@ public enum ProjectPurgeScanner {
                 if configuration.rootsAreExplicit {
                     issues.append(ScanIssue(path: root.path, message: "Root does not exist."))
                 }
+                continue
+            }
+            // Measurement never follows symlinks, so a linked root would silently read as empty.
+            if (try? rootURL.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true {
+                issues.append(ScanIssue(
+                    path: root.path,
+                    message: "Root is a symlink; pass its target with --root to scan it."
+                ))
                 continue
             }
 

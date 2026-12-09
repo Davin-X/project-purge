@@ -29,7 +29,7 @@ func usage() -> Never {
       project-purge [--scan] [--root PATH]... [--max-depth N] [--max-entries N] [--json]
       project-purge --plan  --select PATH... [--root PATH]... [--json]
       project-purge --clean --select PATH... --yes [--root PATH]... [--json]
-      project-purge [--version-shelf|--archived] [--json]
+      project-purge --version-shelf [--json]
 
     --clean moves selected build folders and package caches to the Trash.
     --archive and --restore are disabled and will not touch files.
@@ -62,7 +62,7 @@ while index < arguments.count {
     switch argument {
     case "--json":
         break
-    case "--scan", "--plan", "--clean", "--version-shelf", "--archived":
+    case "--scan", "--plan", "--clean", "--version-shelf":
         if let existing = command, existing != argument { usage() }
         command = argument
     case "--root":
@@ -182,24 +182,6 @@ if command == "--version-shelf" {
     exit(result.issues.isEmpty ? 0 : 1)
 }
 
-if command == "--archived" {
-    let entries = VersionShelf.archivedEntries()
-    if json {
-        let data = try JSONEncoder().encode(entries)
-        print(String(decoding: data, as: UTF8.self))
-    } else if entries.isEmpty {
-        print("Version Shelf is empty.")
-    } else {
-        for entry in entries {
-            print("\(entry.id.uuidString)  \(entry.name) \(entry.version)")
-            print("  archived at: \(entry.archivedPath)")
-            print("  original:    \(entry.originalPath)")
-        }
-        print("\nRead-only listing. Restore is disabled in this build.")
-    }
-    exit(0)
-}
-
 let cancellation = CancellationFlag()
 signal(SIGINT, SIG_IGN)
 let signalSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
@@ -265,7 +247,10 @@ if command == "--plan" || command == "--clean" {
     if isatty(STDIN_FILENO) != 0 && isatty(STDERR_FILENO) != 0 {
         fputs(planText(plan), stderr)
         fputs("\nType 'yes' to move \(plan.items.count) item(s) to the Trash: ", stderr)
+        // Let Ctrl-C end the process while waiting; nothing has moved yet.
+        signal(SIGINT, SIG_DFL)
         let answer = readLine()?.trimmingCharacters(in: .whitespacesAndNewlines)
+        signal(SIGINT, SIG_IGN)
         guard answer == "yes" else {
             fputs("\nCancelled; nothing was moved.\n", stderr)
             exit(64)

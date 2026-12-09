@@ -11,11 +11,7 @@ public struct DetectorMatch: Sendable {
 }
 
 /// Pure name-based rule. No filesystem access.
-public protocol ArtifactDetector: Sendable {
-    func match(directoryName: String) -> DetectorMatch?
-}
-
-public struct DefaultDetector: ArtifactDetector, Sendable {
+public struct DefaultDetector: Sendable {
     public init() {}
 
     public func match(directoryName name: String) -> DetectorMatch? {

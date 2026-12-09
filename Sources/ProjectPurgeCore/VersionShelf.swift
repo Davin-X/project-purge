@@ -33,16 +33,6 @@ public struct VersionShelfCandidate: Identifiable, Codable, Sendable {
     }
 }
 
-public struct VersionShelfEntry: Identifiable, Codable, Sendable {
-    public let id: UUID
-    public let name: String
-    public let version: String
-    public let originalPath: String
-    public let archivedPath: String
-    public let kind: ShelfItemKind
-    public let archivedAt: Date
-}
-
 public struct VersionShelfScanResult: Sendable, Codable {
     public let candidates: [VersionShelfCandidate]
     public let issues: [ScanIssue]
@@ -54,11 +44,6 @@ public struct VersionShelfScanResult: Sendable, Codable {
 }
 
 public enum VersionShelf {
-    public static var root: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/ProjectPurge/VersionShelf", isDirectory: true)
-    }
-
     public static func scan(
         applicationsRoots: [URL]? = nil,
         downloadsRoot: URL? = nil
@@ -79,31 +64,12 @@ public enum VersionShelf {
             bundles.append(contentsOf: findApps(in: downloads, isInstalledRoot: false, fm: fm, issues: &issues))
         }
 
-        var candidates = olderApplicationCopies(bundles, fm: fm)
+        var candidates = olderApplicationCopies(bundles, issues: &issues)
         candidates.append(contentsOf: olderInstallers(in: downloads, fm: fm, issues: &issues))
         let sorted = candidates.sorted {
             $0.sizeBytes != $1.sizeBytes ? $0.sizeBytes > $1.sizeBytes : $0.path < $1.path
         }
         return VersionShelfScanResult(candidates: sorted, issues: issues)
-    }
-
-    public static func archivedEntries(at shelfRoot: URL = root) -> [VersionShelfEntry] {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: shelfRoot.path) else { return [] }
-        let enumerator = fm.enumerator(
-            at: shelfRoot,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        )
-        var entries: [VersionShelfEntry] = []
-        while let url = enumerator?.nextObject() as? URL {
-            guard url.lastPathComponent == "entry.json",
-                  let data = try? Data(contentsOf: url),
-                  let entry = try? JSONDecoder().decode(VersionShelfEntry.self, from: data)
-            else { continue }
-            entries.append(entry)
-        }
-        return entries.sorted { $0.archivedAt > $1.archivedAt }
     }
 
     private struct AppBundleRecord {
@@ -139,7 +105,8 @@ public enum VersionShelf {
         return records
     }
 
-    private static func olderApplicationCopies(_ records: [AppBundleRecord], fm: FileManager) -> [VersionShelfCandidate] {
+    private static func olderApplicationCopies(_ records: [AppBundleRecord],
+                                               issues: inout [ScanIssue]) -> [VersionShelfCandidate] {
         let groups = Dictionary(grouping: records, by: \.identifier)
         var results: [VersionShelfCandidate] = []
         for group in groups.values where group.count > 1 {
@@ -160,7 +127,7 @@ public enum VersionShelf {
                     version: record.version,
                     bundleIdentifier: record.identifier,
                     kind: .application,
-                    sizeBytes: directorySize(at: record.url, fm: fm),
+                    sizeBytes: allocatedSize(of: record.url, issues: &issues),
                     reason: "A newer copy (\(newest.version)) is present at \(newest.url.path)"
                 ))
             }
@@ -170,7 +137,8 @@ public enum VersionShelf {
 
     private static func olderInstallers(in downloads: URL, fm: FileManager,
                                         issues: inout [ScanIssue]) -> [VersionShelfCandidate] {
-        let supportedExtensions: Set<String> = ["dmg", "pkg", "xip", "zip"]
+        // Installer formats only: a dated .zip (invoice_2024_01.zip) is not an installer.
+        let supportedExtensions: Set<String> = ["dmg", "pkg", "xip"]
         let files: [URL]
         do {
             files = try fm.contentsOfDirectory(
@@ -234,18 +202,12 @@ public enum VersionShelf {
         return .orderedSame
     }
 
-    private static func directorySize(at url: URL, fm: FileManager) -> UInt64 {
-        guard let enumerator = fm.enumerator(
-            at: url,
-            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else { return 0 }
-        var total: UInt64 = 0
-        for case let fileURL as URL in enumerator {
-            guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-                  values.isRegularFile == true else { continue }
-            total += UInt64(values.fileSize ?? 0)
-        }
-        return total
+    /// Same estimate as the scanner, so a bundle shows one size everywhere.
+    private static func allocatedSize(of url: URL, issues: inout [ScanIssue]) -> UInt64 {
+        var seenHardLinks = Set<FileKey>()
+        return MeasurementEngine.measure(
+            url, maxEntries: ScanConfiguration.defaultMaxEntries,
+            seenHardLinks: &seenHardLinks, issues: &issues
+        ).allocatedBytes
     }
 }

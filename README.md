@@ -31,7 +31,8 @@ Known limits:
 - Sizes are estimated allocated bytes (`st_blocks * 512`). Hard links are counted
   once across a scan. APFS clones and shared extents are not detectable, so do
   not treat the total as space you can reclaim.
-- Symlinks are never followed, in traversal or measurement.
+- Symlinks are never followed, in traversal or measurement. A root that is
+  itself a symlink is reported as an issue; pass its target with `--root`.
 - Traversal stops at `--max-depth` (default 12) and `--max-entries`
   (default 1,000,000). Hitting either is reported and exits `1`.
 - Clean revalidation compares device, inode, creation date, file count, and
@@ -57,7 +58,7 @@ flow for that. Not a signed/universal app bundle yet.
 project-purge [--scan] [--root PATH]... [--max-depth N] [--max-entries N] [--json]
 project-purge --plan  --select PATH... [--root PATH]... [--json]
 project-purge --clean --select PATH... --yes [--root PATH]... [--json]
-project-purge [--version-shelf|--archived] [--json]
+project-purge --version-shelf [--json]
 ```
 
 - With no `--root`, Project Purge scans the global developer locations:
@@ -92,13 +93,19 @@ not accepted.
   device support, and Docker data are plan-only. Toolchain/config homes that
   share the cache category (`~/.cargo`, `~/.m2/repository`) are also plan-only
   because they hold binaries and credentials, not just caches.
+- A finding inside a git repository is plan-only if git tracks any file in it
+  (for example a committed `dist/` in a GitHub Action, or committed `Pods/`).
+  If git cannot be run or fails, the move is refused too.
 - Immediately before each move, Project Purge rechecks the canonical path,
   device, inode, creation date, file count, and estimated bytes. A mismatch
   aborts that item, leaves it in place, and is reported as a failure.
 - Moves use the macOS Trash only. There is no permanent-delete fallback. If the
   Trash move fails, the item is left in place and reported.
-- A scan issue, duplicate/unknown selection, or nested selection blocks the whole
-  clean before anything moves.
+- A duplicate/unknown selection, a nested selection, a cancelled or limited
+  scan, or a scan issue on a selection, inside it, above it, or on a `--root`
+  you passed blocks the whole clean before anything moves. Issues elsewhere in
+  the scanned roots (an unreadable folder in another cache) do not block it.
+- At the `yes` prompt, Ctrl-C exits immediately; nothing has moved yet.
 - `--archive` and `--restore` remain disabled.
 
 ### Exit codes
@@ -149,7 +156,9 @@ item marked `failed` and the blocking issues listed.
 
 ### Version Shelf
 
-`--version-shelf` reports older app copies and versioned installers. It is
+`--version-shelf` reports older app copies and versioned installers (`.dmg`,
+`.pkg`, `.xip` in Downloads). App sizes use the same allocated-bytes estimate
+as the scan. It is
 informational only: nothing can be archived or restored. Like `--scan`, it
 exits `1` and prints unreadable roots to stderr. Its JSON output is an object
 with `candidates` and `issues` arrays.
