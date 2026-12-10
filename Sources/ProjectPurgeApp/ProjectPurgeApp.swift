@@ -70,47 +70,104 @@ func applyAppearance(_ value: String) {
     }
 }
 
+/// One click per theme: Light, Dark, System.
+private struct ThemeButton: View {
+    @AppStorage("appearance") private var appearance = "system"
+
+    var body: some View {
+        let next = appearance == "light" ? "dark" : appearance == "dark" ? "system" : "light"
+        Button {
+            appearance = next
+            applyAppearance(next)
+        } label: {
+            Label("Theme: \(appearance.capitalized). Switch to \(next.capitalized)",
+                  systemImage: appearance == "light" ? "sun.max" : appearance == "dark" ? "moon" : "display")
+        }
+        .help("Theme: \(appearance.capitalized). Click for \(next.capitalized)")
+    }
+}
+
+private struct SettingsButton: View {
+    var body: some View {
+        if #available(macOS 14, *) {
+            SettingsLink { Label("Settings", systemImage: "gearshape") }
+                .help("Settings (⌘,)")
+        } else {
+            Button {
+                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+            } label: { Label("Settings", systemImage: "gearshape") }
+            .help("Settings (⌘,)")
+        }
+    }
+}
+
 private struct SettingsView: View {
     @ObservedObject var model: AppModel
     @AppStorage("appearance") private var appearance = "system"
 
     var body: some View {
         Form {
-            Picker("Appearance:", selection: $appearance) {
-                Text("System").tag("system")
-                Text("Light").tag("light")
-                Text("Dark").tag("dark")
+            Section("Appearance") {
+                Picker("Theme", selection: $appearance) {
+                    Label("Light", systemImage: "sun.max").tag("light")
+                    Label("Dark", systemImage: "moon").tag("dark")
+                    Label("System", systemImage: "display").tag("system")
+                }
+                .pickerStyle(.segmented)
             }
-            .pickerStyle(.radioGroup)
 
-            LabeledContent("Project folders:") {
-                VStack(alignment: .leading, spacing: 6) {
-                    if model.projectFolders.isEmpty {
-                        Text("None. Add one to find build folders.")
+            Section {
+                if model.projectFolders.isEmpty {
+                    Text("No folders yet.").foregroundStyle(.secondary)
+                }
+                ForEach(model.projectFolders, id: \.self) { folder in
+                    HStack {
+                        Image(systemName: "folder.fill").foregroundStyle(Color.accentColor)
+                            .accessibilityHidden(true)
+                        Text((folder as NSString).abbreviatingWithTildeInPath)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(folder)
+                        Spacer()
+                        Button {
+                            model.projectFolders.removeAll { $0 == folder }
+                            model.scan()
+                        } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.borderless)
+                        .help("Stop scanning this folder")
+                        .accessibilityLabel("Remove \(folder)")
+                    }
+                }
+                Button("Add Folder…") { model.addProjectFolders() }
+            } header: {
+                Text("Project folders")
+                Text("Build folders like node_modules are only found inside these.")
+            }
+
+            Section("Permissions") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Full Disk Access")
+                        Text("Optional. Needed to measure protected data such as OrbStack.")
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    ForEach(model.projectFolders, id: \.self) { folder in
-                        HStack {
-                            Text((folder as NSString).abbreviatingWithTildeInPath)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .help(folder)
-                            Spacer()
-                            Button {
-                                model.projectFolders.removeAll { $0 == folder }
-                                model.scan()
-                            } label: { Image(systemName: "minus.circle") }
-                            .buttonStyle(.borderless)
-                            .help("Stop scanning this folder")
-                            .accessibilityLabel("Remove \(folder)")
-                        }
+                    Spacer()
+                    Button("Open System Settings") {
+                        NSWorkspace.shared.open(URL(string:
+                            "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
                     }
-                    Button("Add Folder…") { model.addProjectFolders() }
                 }
             }
+
+            Section("About") {
+                Label("Nothing leaves this Mac", systemImage: "lock.shield")
+                Link("Project Purge on GitHub",
+                     destination: URL(string: "https://github.com/Davin-X/project-purge")!)
+            }
         }
-        .padding(20)
-        .frame(width: 460)
+        .formStyle(.grouped)
+        .frame(width: 500, height: 500)
         .onChange(of: appearance) { applyAppearance($0) }
     }
 }
@@ -357,6 +414,13 @@ private struct MainView: View {
             .background(Color(nsColor: .windowBackgroundColor))
         }
         .navigationTitle("Project Purge")
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Spacer()
+                ThemeButton()
+                SettingsButton()
+            }
+        }
         .sheet(isPresented: $model.confirmingTrash) { TrashConfirmationView(model: model) }
         .alert("Move to Trash", isPresented: Binding(
             get: { model.cleanupReport != nil },

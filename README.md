@@ -77,7 +77,7 @@ swift run ProjectPurgeApp   # GUI: browse findings, move selected ones to the Tr
 
 The SwiftUI app in `Sources/ProjectPurgeApp` is a real SwiftPM target. It scans
 the default roots plus any project folders added with **File › Add Project
-Folder…** (or in Settings), shows a storage bar by category, how full the disk is, findings with age and scan warnings (hover a
+Folder…** (or in Settings), shows a storage bar by category, how full the disk is, has theme and settings buttons in the top bar, findings with age and scan warnings (hover a
 finding for its evidence, or its **Review only** label for why it cannot move),
 and labels all sizes as estimates. The Age menu shows any age, or only findings older than
 1, 3, or 6 months. Changing the category, search, or age filter deselects
