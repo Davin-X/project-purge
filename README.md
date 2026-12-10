@@ -111,6 +111,9 @@ estimates.
 
 ## 📟 Command line
 
+The installer contains only the app. Build the command-line tool from a clone of
+this repository:
+
 ```sh
 swift build -c release
 cp .build/release/project-purge /usr/local/bin/   # optional: put it on your PATH
@@ -320,12 +323,16 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 ```
 
 To publish a release, push a version tag from `main`. GitHub Actions runs the
-tests, builds the installer and attaches it to a new release:
+tests, builds the installer and attaches it to a new release. `v0.0.x` tags are
+published as pre-releases, which the download link and update check skip:
 
 ```sh
 git tag v0.1.0
 git push origin v0.1.0
 ```
+
+To build the installer locally, run `./scripts/package-dmg.sh`. It is written
+to `.build/dist/`.
 
 ## 🧰 More Mac apps by me
 
