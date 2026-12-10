@@ -33,6 +33,12 @@ final class ScanBehaviorTests: XCTestCase {
         try Data(repeating: 0x41, count: bytes).write(to: url)
     }
 
+    private func setModificationDate(_ url: URL, _ date: Date) throws {
+        try FileManager.default.setAttributes(
+            [.modificationDate: date], ofItemAtPath: url.path
+        )
+    }
+
     func testDetectorMatchesEveryNamedRule() {
         let detector = DefaultDetector()
         for name in ["node_modules", "Pods", "target", "build", "dist",
@@ -120,6 +126,65 @@ final class ScanBehaviorTests: XCTestCase {
                 summary.items.reduce(0) { $0 + $1.estimatedAllocatedBytes }
             )
             XCTAssertFalse(summary.items.contains { $0.path == repo.path })
+        }
+    }
+
+    func testAgeUsesNewestSourceFileAndIgnoresBuildFolders() throws {
+        try withTemporaryDirectory { root in
+            let project = root.appendingPathComponent("project")
+            let source = project.appendingPathComponent("Sources/main.swift")
+            let nodeFile = project.appendingPathComponent("node_modules/pkg/a.bin")
+            let targetFile = project.appendingPathComponent("target/debug/b.o")
+            try writeFile(source)
+            try writeFile(nodeFile)
+            try writeFile(targetFile)
+
+            let sourceDate = Date(timeIntervalSince1970: 1_600_000_000)
+            let buildDate = Date(timeIntervalSince1970: 1_700_000_000)
+            try setModificationDate(source, sourceDate)
+            try setModificationDate(nodeFile, buildDate)
+            try setModificationDate(targetFile, buildDate)
+
+            func ages() -> [String: Date] {
+                let summary = ProjectPurgeScanner.scan(customRoots: [project])
+                return Dictionary(uniqueKeysWithValues: summary.items.compactMap { item in
+                    item.lastModified.map { (item.name, $0) }
+                })
+            }
+
+            var result = ages()
+            XCTAssertEqual(result["node_modules"]?.timeIntervalSince1970 ?? 0,
+                           sourceDate.timeIntervalSince1970, accuracy: 1)
+            XCTAssertEqual(result["target"]?.timeIntervalSince1970 ?? 0,
+                           sourceDate.timeIntervalSince1970, accuracy: 1)
+
+            // A rebuild must not make an old project look new.
+            try setModificationDate(nodeFile, buildDate.addingTimeInterval(10_000))
+            try setModificationDate(targetFile, buildDate.addingTimeInterval(10_000))
+            result = ages()
+            XCTAssertEqual(result["node_modules"]?.timeIntervalSince1970 ?? 0,
+                           sourceDate.timeIntervalSince1970, accuracy: 1)
+
+            // Editing a source file updates the age.
+            let edited = Date(timeIntervalSince1970: 1_750_000_000)
+            try setModificationDate(source, edited)
+            result = ages()
+            XCTAssertEqual(result["node_modules"]?.timeIntervalSince1970 ?? 0,
+                           edited.timeIntervalSince1970, accuracy: 1)
+            XCTAssertEqual(result["target"]?.timeIntervalSince1970 ?? 0,
+                           edited.timeIntervalSince1970, accuracy: 1)
+        }
+    }
+
+    func testPackageCacheAgeIsUnknown() throws {
+        try withTemporaryDirectory { root in
+            let npm = root.appendingPathComponent(".npm")
+            try writeFile(npm.appendingPathComponent("pkg/cache.bin"))
+
+            let summary = ProjectPurgeScanner.scan(customRoots: [npm])
+            XCTAssertEqual(summary.items.count, 1)
+            XCTAssertNil(summary.items.first?.lastModified)
+            XCTAssertNil(summary.items.first?.ageDescription)
         }
     }
 

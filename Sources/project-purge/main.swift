@@ -9,7 +9,7 @@ let json = arguments.contains("--json")
 func usage() -> Never {
     fputs("""
     Usage:
-      project-purge [--scan] [--root PATH]... [--max-depth N] [--max-entries N] [--json]
+      project-purge [--scan] [--root PATH]... [--max-depth N] [--max-entries N] [--older-than DAYS] [--json]
       project-purge --plan  --select PATH... [--root PATH]... [--json]
       project-purge --clean --select PATH... --yes [--root PATH]... [--json]
       project-purge --version-shelf [--json]
@@ -36,6 +36,7 @@ var command: String?
 var roots: [URL] = []
 var maxDepth = ScanConfiguration.defaultMaxDepth
 var maxEntries = ScanConfiguration.defaultMaxEntries
+var olderThan: Int?
 var selections: [String] = []
 var assumeYes = false
 
@@ -66,6 +67,10 @@ while index < arguments.count {
         index += 1
         guard index < arguments.count, let value = Int(arguments[index]), value > 0 else { usage() }
         maxEntries = value
+    case "--older-than":
+        index += 1
+        guard index < arguments.count, let value = Int(arguments[index]), value >= 0 else { usage() }
+        olderThan = value
     default:
         usage()
     }
@@ -75,6 +80,7 @@ while index < arguments.count {
 let selecting = command == "--plan" || command == "--clean"
 if selecting && selections.isEmpty { usage() }
 if !selecting && !selections.isEmpty { usage() }
+if olderThan != nil && command != nil && command != "--scan" { usage() }
 if assumeYes && command != "--clean" { usage() }
 if command == "--clean" && !assumeYes {
     fputs("--clean requires --yes; nothing was moved.\n", stderr)
@@ -93,6 +99,7 @@ func reportIssues(_ issues: [ScanIssue]) {
 func printJSON<T: Encodable>(_ value: T) {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    encoder.dateEncodingStrategy = .iso8601
     guard let data = try? encoder.encode(value) else { return }
     print(String(decoding: data, as: UTF8.self))
 }
@@ -253,7 +260,14 @@ if command == "--plan" || command == "--clean" {
     exit(result.cancelled ? 130 : (result.failures == 0 ? 0 : 1))
 }
 
-let summary = ProjectPurgeScanner.scan(configuration)
+var summary = ProjectPurgeScanner.scan(configuration)
+if let olderThan {
+    summary = PurgeScanSummary(
+        items: summary.items.filter { $0.isOlderThan(days: olderThan) },
+        issues: summary.issues,
+        scan: summary.scan
+    )
+}
 
 if !json && isatty(STDERR_FILENO) != 0 {
     fputs("\r\u{1B}[K", stderr)
@@ -265,14 +279,24 @@ if json {
     print("Project Purge")
     print("=============")
     print("Roots: \(summary.scan.roots.joined(separator: ", "))")
+    if let olderThan {
+        print("Age filter: at least \(olderThan) days old; unknown ages are hidden.")
+    }
     if summary.items.isEmpty {
-        print("\nNo developer artifacts found.")
+        if let olderThan {
+            print("\nNo findings are at least \(olderThan) days old.")
+        } else {
+            print("\nNo developer artifacts found.")
+        }
     } else {
         print("")
         for item in summary.items {
             print("\(item.category.rawValue.padding(toLength: 14, withPad: " ", startingAt: 0)) \(item.size.padding(toLength: 9, withPad: " ", startingAt: 0)) \(item.path)")
             if !item.evidence.isEmpty {
                 print("  \(item.evidence)")
+            }
+            if let age = item.ageDescription {
+                print("  \(age)")
             }
             if let project = item.project {
                 print("  project: \(project.name)")

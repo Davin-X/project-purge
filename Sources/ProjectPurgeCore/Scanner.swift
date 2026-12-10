@@ -47,6 +47,9 @@ public struct PurgeItem: Identifiable, Sendable, Codable {
     public let evidence: String
     public let detail: String
     public let project: ProjectReference?
+    /// Newest source change in the project holding this finding. Nil when the
+    /// age is unknown (package caches, unreadable folders, or a scan limit).
+    public let lastModified: Date?
 
     public var id: FindingIdentity { identity }
 
@@ -54,10 +57,24 @@ public struct PurgeItem: Identifiable, Sendable, Codable {
         ByteCountFormatter.string(fromByteCount: Int64(estimatedAllocatedBytes), countStyle: .file)
     }
 
+    /// "changed 5 months ago"; nil when the age is unknown.
+    public var ageDescription: String? {
+        guard let lastModified else { return nil }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        return "changed " + formatter.localizedString(for: lastModified, relativeTo: Date())
+    }
+
+    /// True only when the age is known and at least `days` old.
+    public func isOlderThan(days: Int, now: Date = Date()) -> Bool {
+        guard let lastModified else { return false }
+        return lastModified <= now.addingTimeInterval(-Double(days) * 86_400)
+    }
+
     public init(identity: FindingIdentity, name: String, path: String,
                 category: PurgeCategory, estimatedAllocatedBytes: UInt64,
                 fileCount: Int = 0, evidence: String = "", detail: String,
-                project: ProjectReference? = nil) {
+                project: ProjectReference? = nil, lastModified: Date? = nil) {
         self.identity = identity
         self.name = name
         self.path = path
@@ -67,6 +84,7 @@ public struct PurgeItem: Identifiable, Sendable, Codable {
         self.evidence = evidence
         self.detail = detail
         self.project = project
+        self.lastModified = lastModified
     }
 }
 
@@ -214,6 +232,8 @@ public enum ProjectPurgeScanner {
         var stoppedByLimit = false
         var depthLimitReported = false
         var lastProgress = Date.distantPast
+        // One age probe per project folder, shared by all findings in it.
+        var ageCache: [String: Date?] = [:]
 
         func relative(_ url: URL) -> String {
             let path = url.path
@@ -226,6 +246,21 @@ public enum ProjectPurgeScanner {
 
         func isCancelled() -> Bool {
             configuration.isCancelled?() ?? false
+        }
+
+        func lastModified(for url: URL, category: PurgeCategory) -> Date? {
+            // Only build folders sit in a project; caches are single buckets.
+            guard category == .buildFolder else { return nil }
+            let holder = url.deletingLastPathComponent()
+            let key = holder.standardizedFileURL.resolvingSymlinksInPath().path
+            if let cached = ageCache[key] { return cached }
+            let date = FileAge.newestModification(
+                in: holder,
+                maxEntries: configuration.maxEntries,
+                isCancelled: configuration.isCancelled
+            )
+            ageCache[key] = date
+            return date
         }
 
         func reportProgress(_ path: String, force: Bool = false) {
@@ -266,7 +301,8 @@ public enum ProjectPurgeScanner {
                 fileCount: measurement.fileCount,
                 evidence: evidence,
                 detail: relative(url),
-                project: project
+                project: project,
+                lastModified: lastModified(for: url, category: category)
             ))
         }
 
