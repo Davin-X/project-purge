@@ -113,8 +113,11 @@ public enum CleanupEngine {
         return process.terminationStatus != 1  // 1 is "no match"; anything else fails closed
     }
 
+    /// `confirmed` is what the user was shown when they agreed; a different
+    /// folder now at one of those paths blocks the plan.
     public static func makePlan(selections: [String],
-                                configuration: ScanConfiguration) -> CleanupPlan {
+                                configuration: ScanConfiguration,
+                                confirmed: [FindingIdentity] = []) -> CleanupPlan {
         let summary = ProjectPurgeScanner.scan(configuration)
         var issues: [ScanIssue] = []
         var wasCancelled = summary.scan.cancelled
@@ -143,6 +146,9 @@ public enum CleanupEngine {
         let byPath = Dictionary(
             summary.items.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first }
         )
+        let confirmedByPath = Dictionary(
+            confirmed.map { ($0.canonicalPath, $0) }, uniquingKeysWith: { first, _ in first }
+        )
         var matched: [CleanupPlanItem] = []
         var seenSelections = Set<String>()
 
@@ -154,6 +160,14 @@ public enum CleanupEngine {
             }
             guard let item = byPath[path] else {
                 issues.append(ScanIssue(path: path, message: "Path is not a current finding."))
+                continue
+            }
+
+            if let shown = confirmedByPath[item.path], shown != item.identity {
+                issues.append(ScanIssue(
+                    path: path,
+                    message: "This folder was replaced after you confirmed it. Check it and confirm again."
+                ))
                 continue
             }
 
@@ -218,11 +232,12 @@ public enum CleanupEngine {
 
     /// Issues that block a `--clean` run before any move happens.
     public static func executionIssues(for plan: CleanupPlan,
-                                       xcodeRunning: () -> Bool = isXcodeRunning) -> [ScanIssue] {
+                                       xcodeRunning: () -> Bool = isXcodeRunning,
+                                       home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [ScanIssue] {
         var issues = plan.issues
         var git = GitTrackedFiles()
         for entry in plan.items {
-            if let reason = moveBlock(entry.item, git: &git, xcodeRunning: xcodeRunning) {
+            if let reason = moveBlock(entry.item, git: &git, xcodeRunning: xcodeRunning, home: home) {
                 issues.append(ScanIssue(
                     path: entry.item.path,
                     message: "\(reason); nothing was moved."
@@ -275,7 +290,8 @@ public enum CleanupEngine {
     public static func execute(plan: CleanupPlan,
                                configuration: ScanConfiguration,
                                mover: TrashMoving = FileManagerTrashMover(),
-                               xcodeRunning: () -> Bool = isXcodeRunning) -> CleanupResult {
+                               xcodeRunning: () -> Bool = isXcodeRunning,
+                               home: URL = FileManager.default.homeDirectoryForCurrentUser) -> CleanupResult {
         guard plan.issues.isEmpty else {
             return blocked(plan: plan, issues: plan.issues)
         }
@@ -287,7 +303,7 @@ public enum CleanupEngine {
         items: for entry in plan.items {
             if configuration.isCancelled?() ?? false { cancelled = true; break }
 
-            if let reason = moveBlock(entry.item, git: &git, xcodeRunning: xcodeRunning) {
+            if let reason = moveBlock(entry.item, git: &git, xcodeRunning: xcodeRunning, home: home) {
                 results.append(CleanupResultItem(
                     path: entry.item.path, category: entry.item.category,
                     outcome: .failed,
@@ -323,6 +339,16 @@ public enum CleanupEngine {
                 continue
             }
 
+            if entry.item.category == .oldExtension, !isStillObsolete(entry.item.path) {
+                results.append(CleanupResultItem(
+                    path: entry.item.path, category: entry.item.category,
+                    outcome: .failed,
+                    message: "The editor no longer marks this extension for removal; nothing was moved.",
+                    trashedPath: nil
+                ))
+                continue
+            }
+
             do {
                 let trashed = try mover.trash(URL(fileURLWithPath: entry.item.path))
                 results.append(CleanupResultItem(
@@ -353,12 +379,14 @@ public enum CleanupEngine {
     }
 
     private static func moveBlock(_ item: PurgeItem, git: inout GitTrackedFiles,
-                                  xcodeRunning: () -> Bool = isXcodeRunning) -> String? {
+                                  xcodeRunning: () -> Bool = isXcodeRunning,
+                                  home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String? {
         guard cleanableCategories.contains(item.category) else {
             return "\(item.category.rawValue) is plan-only in this build"
         }
         // Any folder can be named DerivedData; only the one at Xcode's own location is known to be a cache.
-        if item.category == .xcodeCache, RootProviders.match(for: URL(fileURLWithPath: item.path)) == nil {
+        if item.category == .xcodeCache,
+           canonicalPath(item.path) != canonicalPath(home.appendingPathComponent("Library/Developer/Xcode/DerivedData").path) {
             return "Only Xcode's own DerivedData folder can be moved, so this one is plan-only"
         }
         guard RootProviders.isMoveable(URL(fileURLWithPath: item.path)) else {
@@ -371,6 +399,9 @@ public enum CleanupEngine {
         }
         if item.category == .buildFolder, ProjectMarkers.isMissing(for: canonicalPath(item.path)) {
             return "No project file (package.json, Package.swift, requirements.txt, ...) beside this folder, plan-only"
+        }
+        if item.category == .buildFolder, item.containsRepository {
+            return "A git repository is inside this folder, plan-only"
         }
         // Check the folder and every parent, not just item.project: the folder can
         // be a repository itself, or the scan root can sit inside one.
@@ -480,6 +511,12 @@ public enum CleanupEngine {
             return .failed("Contents changed since the plan.")
         }
         return .ok
+    }
+
+    private static func isStillObsolete(_ path: String) -> Bool {
+        let folder = URL(fileURLWithPath: path).deletingLastPathComponent()
+        return ProjectPurgeScanner.obsoleteExtensions(in: folder)
+            .contains { canonicalPath($0.path) == canonicalPath(path) }
     }
 
     private static func canonicalPath(_ raw: String) -> String {

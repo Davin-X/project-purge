@@ -392,11 +392,12 @@ final class AppModel: ObservableObject {
     /// Same path as `project-purge --clean`: rescan, re-check every selection, then move.
     func moveSelectedToTrash() {
         let paths = selectedItems.map(\.path)
+        let confirmed = selectedItems.map(\.identity)
         guard !paths.isEmpty, !isCleaning, !isScanning else { return }
         let configuration = configuration()
         isCleaning = true
         Task.detached { [weak self] in
-            let plan = CleanupEngine.makePlan(selections: paths, configuration: configuration)
+            let plan = CleanupEngine.makePlan(selections: paths, configuration: configuration, confirmed: confirmed)
             let blocking = CleanupEngine.executionIssues(for: plan)
             let result = blocking.isEmpty
                 ? CleanupEngine.execute(plan: plan, configuration: configuration)

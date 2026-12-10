@@ -218,26 +218,113 @@ final class CleanupTests: XCTestCase {
             try writeFile(derived.appendingPathComponent("a.o"))
             let plan = CleanupEngine.makePlan(selections: [derived.path], configuration: configuration(derived))
             XCTAssertEqual(plan.items.first?.item.category, .xcodeCache)
-            XCTAssertTrue(CleanupEngine.executionIssues(for: plan, xcodeRunning: { false }).isEmpty)
-            XCTAssertFalse(CleanupEngine.executionIssues(for: plan, xcodeRunning: { true }).isEmpty)
+            XCTAssertTrue(CleanupEngine.executionIssues(for: plan, xcodeRunning: { false }, home: root).isEmpty)
+            XCTAssertFalse(CleanupEngine.executionIssues(for: plan, xcodeRunning: { true }, home: root).isEmpty)
 
             // Xcode opened after the plan was made: the last check before the move still refuses.
+            // The same layout anywhere else is not Xcode's folder.
+            XCTAssertFalse(CleanupEngine.executionIssues(
+                for: plan, xcodeRunning: { false }, home: root.appendingPathComponent("someone")).isEmpty)
+
             let mover = RecordingMover()
             let blocked = CleanupEngine.execute(plan: plan, configuration: configuration(derived),
-                                                mover: mover, xcodeRunning: { true })
+                                                mover: mover, xcodeRunning: { true }, home: root)
             XCTAssertEqual(blocked.failures, 1)
             XCTAssertTrue(mover.trashed.isEmpty)
 
             // Xcode opened while the folder was being measured.
             var checks = 0
             let late = CleanupEngine.execute(plan: plan, configuration: configuration(derived),
-                                             mover: mover, xcodeRunning: { checks += 1; return checks > 1 })
+                                             mover: mover, xcodeRunning: { checks += 1; return checks > 1 }, home: root)
             XCTAssertEqual(late.failures, 1)
             XCTAssertTrue(mover.trashed.isEmpty)
 
             let moved = CleanupEngine.execute(plan: plan, configuration: configuration(derived),
-                                              mover: mover, xcodeRunning: { false })
+                                              mover: mover, xcodeRunning: { false }, home: root)
             XCTAssertEqual(moved.moved, 1)
+        }
+    }
+
+    func testReplacedFolderNeedsNewConfirmation() throws {
+        try withTemporaryDirectory { root in
+            let target = root.appendingPathComponent("target")
+            try writeFile(target.appendingPathComponent("a.bin"))
+            let shown = ProjectPurgeScanner.scan(configuration(root)).items.map(\.identity)
+            XCTAssertTrue(CleanupEngine.makePlan(
+                selections: [target.path], configuration: configuration(root), confirmed: shown).issues.isEmpty)
+
+            try FileManager.default.moveItem(at: target, to: root.appendingPathComponent("target-old"))
+            try writeFile(target.appendingPathComponent("a.bin"))
+            let plan = CleanupEngine.makePlan(
+                selections: [target.path], configuration: configuration(root), confirmed: shown)
+            let mover = RecordingMover()
+            _ = CleanupEngine.execute(plan: plan, configuration: configuration(root), mover: mover)
+            XCTAssertFalse(plan.issues.isEmpty)
+            XCTAssertTrue(mover.trashed.isEmpty)
+        }
+    }
+
+    func testBuildFolderHoldingARepositoryIsPlanOnly() throws {
+        try withTemporaryDirectory { root in
+            try writeFile(root.appendingPathComponent("package.json"))
+            let checkout = root.appendingPathComponent("build/checkout")
+            try writeFile(checkout.appendingPathComponent("main.swift"))
+            try git(["init", "-q"], in: checkout)
+            try git(["add", "main.swift"], in: checkout)
+            // A worktree or submodule has a `.git` file instead of a folder.
+            try writeFile(root.appendingPathComponent("dist/sub/.git"))
+            // SwiftPM's own dependency clones do not count.
+            try writeFile(root.appendingPathComponent("Package.swift"))
+            try writeFile(root.appendingPathComponent(".build/checkouts/dep/.git/HEAD"))
+
+            let items = ProjectPurgeScanner.scan(configuration(root)).items
+            let movable = CleanupEngine.moveableIDs(items)
+            XCTAssertEqual(items.filter { movable.contains($0.id) }.map(\.name), [".build"])
+            XCTAssertEqual(items.count, 3)
+        }
+    }
+
+    func testExtensionTakenBackAfterPlanningIsNotMoved() throws {
+        try withTemporaryDirectory { root in
+            let extensions = root.appendingPathComponent(".vscode/extensions")
+            let old = extensions.appendingPathComponent("a.old-1.0.0")
+            try writeFile(old.appendingPathComponent("package.json"))
+            let flag = extensions.appendingPathComponent(".obsolete")
+            try Data(#"{"a.old-1.0.0":true}"#.utf8).write(to: flag)
+            let plan = CleanupEngine.makePlan(selections: [old.path], configuration: configuration(root))
+            XCTAssertTrue(CleanupEngine.executionIssues(for: plan).isEmpty)
+
+            try Data("{}".utf8).write(to: flag)
+            let mover = RecordingMover()
+            let result = CleanupEngine.execute(plan: plan, configuration: configuration(root), mover: mover)
+            XCTAssertEqual(result.failures, 1)
+            XCTAssertTrue(mover.trashed.isEmpty)
+        }
+    }
+
+    func testOuterRootDoesNotHideNestedCaches() throws {
+        try withTemporaryDirectory { root in
+            // One cache the walk would prune, one it would pass through, one inside a matched name.
+            let caches = ["Library/Caches/Homebrew", ".npm", ".gradle/caches"]
+                .map { root.appendingPathComponent($0) }
+            for cache in caches { try writeFile(cache.appendingPathComponent("a.bin")) }
+            try writeFile(root.appendingPathComponent(".gradle/other.bin"))
+
+            let summary = ProjectPurgeScanner.scan(customRoots: [root] + caches)
+            XCTAssertEqual(summary.items.map(\.name).sorted(), [".npm", "Homebrew", "caches"])
+            XCTAssertTrue(summary.issues.isEmpty, "\(summary.issues)")
+        }
+    }
+
+    func testEntryLimitCoversTheWholeScan() throws {
+        try withTemporaryDirectory { root in
+            let caches = [".npm", "Library/Caches/Homebrew"].map { root.appendingPathComponent($0) }
+            for cache in caches { try writeFile(cache.appendingPathComponent("a.bin")) }
+
+            let summary = ProjectPurgeScanner.scan(
+                ScanConfiguration(roots: caches, rootsAreExplicit: true, maxEntries: 2))
+            XCTAssertFalse(summary.scan.limitsHit.isEmpty)
+            XCTAssertEqual(summary.items.count, 1)
         }
     }
 

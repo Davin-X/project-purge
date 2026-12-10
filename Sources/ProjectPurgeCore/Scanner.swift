@@ -53,6 +53,8 @@ public struct PurgeItem: Identifiable, Sendable, Codable {
     /// Newest source change in the project holding this finding. Nil when the
     /// age is unknown (package caches, unreadable folders, or a scan limit).
     public let lastModified: Date?
+    /// A git checkout sits inside, so the folder may hold work that exists nowhere else.
+    public let containsRepository: Bool
 
     public var id: FindingIdentity { identity }
 
@@ -77,7 +79,8 @@ public struct PurgeItem: Identifiable, Sendable, Codable {
     public init(identity: FindingIdentity, name: String, path: String,
                 category: PurgeCategory, estimatedAllocatedBytes: UInt64,
                 fileCount: Int = 0, evidence: String = "", detail: String,
-                project: ProjectReference? = nil, lastModified: Date? = nil) {
+                project: ProjectReference? = nil, lastModified: Date? = nil,
+                containsRepository: Bool = false) {
         self.identity = identity
         self.name = name
         self.path = path
@@ -88,6 +91,7 @@ public struct PurgeItem: Identifiable, Sendable, Codable {
         self.detail = detail
         self.project = project
         self.lastModified = lastModified
+        self.containsRepository = containsRepository
     }
 }
 
@@ -195,7 +199,7 @@ public enum ProjectPurgeScanner {
 
     /// Versions the editor itself marked for removal in `.obsolete`. The file is
     /// untrusted: only a real folder directly inside `extensions` counts.
-    private static func obsoleteExtensions(in folder: URL) -> [URL] {
+    static func obsoleteExtensions(in folder: URL) -> [URL] {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent(".obsolete")),
               let marked = try? JSONDecoder().decode([String: Bool].self, from: data) else { return [] }
         return marked.filter(\.value).keys.sorted().compactMap { name in
@@ -215,7 +219,8 @@ public enum ProjectPurgeScanner {
     }
 
     /// Drops duplicate or nested roots so the same bytes are never reported twice.
-    /// The outer root always wins, regardless of the order supplied.
+    /// The outer root wins, except over a nested cache it would not report as one:
+    /// that stays a root of its own and the outer walk steps around it.
     private static func deduplicateRoots(_ roots: [URL]) -> (kept: [URL], skipped: [URL]) {
         let canonical = roots.map { $0.standardizedFileURL.resolvingSymlinksInPath() }
         var kept: [URL] = []
@@ -224,7 +229,15 @@ public enum ProjectPurgeScanner {
             var redundant = false
             for (otherIndex, other) in canonical.enumerated() where otherIndex != index {
                 guard isDescendant(canonical[index], of: other) else { continue }
-                redundant = canonical[index].path == other.path ? otherIndex < index : true
+                if canonical[index].path == other.path {
+                    redundant = otherIndex < index
+                } else {
+                    // A cache root is measured whole, so it already covers anything inside it.
+                    let between = canonical[index].pathComponents.dropFirst(other.pathComponents.count)
+                    redundant = RootProviders.match(for: other) != nil
+                        || (RootProviders.match(for: canonical[index]) == nil
+                            && !between.contains(where: pruneNames.contains))
+                }
                 if redundant { break }
             }
             if redundant { skipped.append(root) } else { kept.append(root) }
@@ -242,6 +255,9 @@ public enum ProjectPurgeScanner {
         let home = fm.homeDirectoryForCurrentUser
         let detector = DefaultDetector()
         let requestedRoots = ProjectPurgeScanner.deduplicateRoots(configuration.roots)
+
+        let rootPaths = requestedRoots.kept.map { $0.standardizedFileURL.resolvingSymlinksInPath() }
+        let rootNames = Set(rootPaths.map(\.lastPathComponent))
 
         var items: [PurgeItem] = []
         var issues: [ScanIssue] = configuration.rootsAreExplicit
@@ -311,7 +327,7 @@ public enum ProjectPurgeScanner {
             let identity = FindingIdentity.make(for: url)
             guard seenFindings.insert(identity.canonicalPath).inserted else { return }
             let measurement = MeasurementEngine.measure(
-                url, maxEntries: configuration.maxEntries,
+                url, maxEntries: max(0, configuration.maxEntries - entriesVisited),
                 seenHardLinks: &seenHardLinks, issues: &issues,
                 isCancelled: configuration.isCancelled
             )
@@ -320,6 +336,7 @@ public enum ProjectPurgeScanner {
             if measurement.cancelled { cancelled = true }
             if measurement.limitHit {
                 limitsHit.append("Maximum entries \(configuration.maxEntries) reached while measuring \(relative(url)).")
+                stoppedByLimit = true
             }
             guard measurement.allocatedBytes > 0 || measurement.fileCount > 0 else { return }
             items.append(PurgeItem(
@@ -332,7 +349,8 @@ public enum ProjectPurgeScanner {
                 evidence: evidence,
                 detail: relative(url),
                 project: project,
-                lastModified: lastModified(for: url, category: category)
+                lastModified: lastModified(for: url, category: category),
+                containsRepository: measurement.containsRepository
             ))
         }
 
@@ -346,6 +364,7 @@ public enum ProjectPurgeScanner {
 
         for root in requestedRoots.kept {
             if isCancelled() { cancelled = true; break }
+            if stoppedByLimit { break }
             let rootURL = root.standardizedFileURL
             guard fm.fileExists(atPath: rootURL.path) else {
                 if configuration.rootsAreExplicit {
@@ -415,6 +434,7 @@ public enum ProjectPurgeScanner {
 
                 for child in children {
                     if isCancelled() { cancelled = true; break }
+                    if stoppedByLimit { break }
 
                     let values = try? child.resourceValues(
                         forKeys: [.isDirectoryKey, .isSymbolicLinkKey]
@@ -429,6 +449,11 @@ public enum ProjectPurgeScanner {
                         continue
                     }
                     if ProjectPurgeScanner.pruneNames.contains(name) { continue }
+                    // Scanned as its own root.
+                    if rootNames.contains(name),
+                       rootPaths.contains(where: { $0.path == child.resolvingSymlinksInPath().path }) {
+                        continue
+                    }
                     if ProjectPurgeScanner.isEditorExtensions(child) {
                         recordObsolete(in: child)
                         continue
@@ -457,7 +482,11 @@ public enum ProjectPurgeScanner {
                         break
                     }
 
-                    if let match = detector.match(directoryName: name) {
+                    // A match that holds another root (`~/.gradle`) is walked, not counted twice.
+                    if let match = detector.match(directoryName: name),
+                       !rootPaths.contains(where: {
+                           ProjectPurgeScanner.isDescendant($0, of: child.resolvingSymlinksInPath())
+                       }) {
                         record(child, name: name, category: match.category,
                                evidence: match.evidence, project: currentProject)
                         continue // a reported artifact owns its descendants

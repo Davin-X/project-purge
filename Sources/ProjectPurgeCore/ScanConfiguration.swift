@@ -37,7 +37,7 @@ public struct ScanProgress: Sendable {
 
 public struct ScanConfiguration: Sendable {
     public static let defaultMaxDepth = 12
-    public static let defaultMaxEntries = 1_000_000
+    public static let defaultMaxEntries = 5_000_000
 
     public let roots: [URL]
     /// True when the caller supplied `--root`. Missing default roots are
