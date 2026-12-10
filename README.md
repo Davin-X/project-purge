@@ -111,6 +111,9 @@ estimates.
 
 ## 📟 Command line
 
+The installer contains only the app. Build the command-line tool from a clone of
+this repository:
+
 ```sh
 swift build -c release
 cp .build/release/project-purge /usr/local/bin/   # optional: put it on your PATH
@@ -320,21 +323,27 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 ```
 
 To publish a release, push a version tag from `main`. GitHub Actions runs the
-tests, builds the installer and attaches it to a new release:
+tests, builds the installer and attaches it to a new release. `v0.0.x` tags are
+published as pre-releases, which the download link and update check skip:
 
 ```sh
 git tag v0.1.0
 git push origin v0.1.0
 ```
 
+To build the installer locally, run `./scripts/package-dmg.sh`. It is written
+to `.build/dist/`.
+
+Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## 🧰 More Mac apps by me
 
-| App | What it does |
-|---|---|
-| [**VistoGallery**](https://davin-x.github.io/visto-gallery/) | Photo viewer, RAW editor and duplicate cleaner, with no cloud lock-in |
-| [**DockMission**](https://davin-x.github.io/dockmission/) | Window switcher where every window keeps its seat |
-| [**MergeFolders**](https://davin-x.github.io/mergefolders/) | Merge folders from Finder or Terminal without overwriting files |
-| [**Nymbra**](https://github.com/Davin-X/nymbra) | A native terminal emulator written from scratch |
+| | App | What it does |
+|:-:|---|---|
+| <a href="https://davin-x.github.io/visto-gallery/"><img src="assets/apps/visto-gallery.png" width="40" alt=""></a> | [**VistoGallery**](https://davin-x.github.io/visto-gallery/) | Photo viewer, RAW editor and duplicate cleaner, with no cloud lock-in |
+| <a href="https://davin-x.github.io/dockmission/"><img src="assets/apps/dockmission.png" width="40" alt=""></a> | [**DockMission**](https://davin-x.github.io/dockmission/) | Window switcher where every window keeps its seat |
+| <a href="https://davin-x.github.io/mergefolders/"><img src="assets/apps/mergefolders.png" width="40" alt=""></a> | [**MergeFolders**](https://davin-x.github.io/mergefolders/) | Merge folders from Finder or Terminal without overwriting files |
+| <a href="https://github.com/Davin-X/nymbra"><img src="assets/apps/nymbra.png" width="40" alt=""></a> | [**Nymbra**](https://github.com/Davin-X/nymbra) | A native terminal emulator written from scratch |
 
 All of them: [davin-x.github.io](https://davin-x.github.io/)
 
