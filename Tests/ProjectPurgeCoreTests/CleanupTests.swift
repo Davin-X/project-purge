@@ -122,6 +122,31 @@ final class CleanupTests: XCTestCase {
         }
     }
 
+    func testUnreadableDefaultRootDoesNotBlockOtherCleanup() throws {
+        try withTemporaryDirectory { root in
+            let target = root.appendingPathComponent("app/target")
+            try writeFile(target.appendingPathComponent("a.bin"))
+            let locked = root.appendingPathComponent("locked")
+            try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+
+            let roots = [root.appendingPathComponent("app"), locked]
+            let plan = CleanupEngine.makePlan(
+                selections: [target.path],
+                configuration: ScanConfiguration(roots: roots, rootsAreExplicit: false)
+            )
+            XCTAssertTrue(plan.issues.isEmpty, "\(plan.issues)")
+
+            // A folder the user named themselves still blocks.
+            let strict = CleanupEngine.makePlan(
+                selections: [target.path],
+                configuration: ScanConfiguration(roots: roots, rootsAreExplicit: true)
+            )
+            XCTAssertFalse(strict.issues.isEmpty)
+        }
+    }
+
     func testPlanRejectsUnknownPath() throws {
         try withTemporaryDirectory { root in
             let missing = root.appendingPathComponent("missing").path

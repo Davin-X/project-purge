@@ -70,7 +70,32 @@ final class ScanBehaviorTests: XCTestCase {
             (".gradle/caches", .packageCache),
             (".m2/repository", .packageCache),
             ("go/pkg/mod/cache", .packageCache),
+            ("Library/Group Containers/HUAQ24HBR6.dev.orbstack", .containerData),
+            (".colima", .containerData),
+            (".lima", .containerData),
+            ("Library/Developer/Xcode/watchOS DeviceSupport", .deviceSupport),
+            ("Library/Developer/Xcode/tvOS DeviceSupport", .deviceSupport),
+            ("Library/Developer/Xcode/visionOS DeviceSupport", .deviceSupport),
+            (".android/avd", .simulatorData),
+            ("Library/Android/sdk", .packageCache),
+            ("Library/Caches/Homebrew", .packageCache),
+            ("Library/Caches/CocoaPods", .packageCache),
+            ("Library/Caches/pip", .packageCache),
+            ("Library/Caches/go-build", .packageCache),
+            ("Library/Caches/ms-playwright", .packageCache),
+            (".bun/install/cache", .packageCache),
+            (".gradle/wrapper/dists", .packageCache),
+            (".pub-cache", .packageCache),
+            (".rustup", .packageCache),
         ]
+        // Every default root except Archives (which is searched) needs a provider.
+        for root in ScanConfiguration.defaultRoots(home: home) where root.lastPathComponent != "Archives" {
+            XCTAssertNotNil(RootProviders.match(for: root), root.path)
+        }
+        // Toolchains are listed for review, never moved.
+        for path in ["Library/Android/sdk", ".pub-cache", ".rustup"] {
+            XCTAssertFalse(RootProviders.isMoveable(home.appendingPathComponent(path)), path)
+        }
         for (path, category) in cases {
             XCTAssertEqual(
                 RootProviders.match(for: home.appendingPathComponent(path))?.category,
