@@ -155,6 +155,30 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Visible findings grouped by owning project, biggest group first.
+    var visibleGroups: [ItemGroup] {
+        let grouped = Dictionary(grouping: visibleItems) { $0.project?.root ?? "" }
+        return grouped.map { root, groupItems in
+            let project = groupItems.first?.project
+            return ItemGroup(
+                id: root.isEmpty ? "global" : root,
+                title: project?.name ?? "Global caches",
+                icon: project == nil ? "globe" : "folder",
+                root: project?.root,
+                items: groupItems.sorted {
+                    $0.estimatedAllocatedBytes != $1.estimatedAllocatedBytes
+                        ? $0.estimatedAllocatedBytes > $1.estimatedAllocatedBytes
+                        : $0.path < $1.path
+                },
+                totalBytes: groupItems.reduce(0) { $0 + $1.estimatedAllocatedBytes }
+            )
+        }.sorted {
+            $0.totalBytes != $1.totalBytes
+                ? $0.totalBytes > $1.totalBytes
+                : $0.title < $1.title
+        }
+    }
+
     static func size(_ bytes: UInt64) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
@@ -230,6 +254,15 @@ final class AppModel: ObservableObject {
             }
         }
     }
+}
+
+struct ItemGroup: Identifiable {
+    let id: String
+    let title: String
+    let icon: String
+    let root: String?
+    let items: [PurgeItem]
+    let totalBytes: UInt64
 }
 
 private struct MainView: View {
@@ -461,7 +494,7 @@ private struct ItemListView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 8) {
+            LazyVStack(spacing: 18) {
                 if items.isEmpty && model.isScanning {
                     ProgressView("Scanning…")
                         .padding(.top, 90)
@@ -469,8 +502,32 @@ private struct ItemListView: View {
                     EmptyStateView(filtered: !model.items.isEmpty, model: model)
                         .padding(.top, 90)
                 } else {
-                    ForEach(items) { item in
-                        ItemRow(model: model, item: item)
+                    ForEach(model.visibleGroups) { group in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Image(systemName: group.icon)
+                                    .foregroundStyle(.secondary)
+                                Text(group.title)
+                                    .font(.headline)
+                                if let root = group.root {
+                                    Text((root as NSString).abbreviatingWithTildeInPath)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .help(root)
+                                }
+                                Spacer()
+                                Text(AppModel.size(group.totalBytes))
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            .padding(.horizontal, 4)
+                            ForEach(group.items) { item in
+                                ItemRow(model: model, item: item)
+                            }
+                        }
                     }
                 }
             }
@@ -483,6 +540,8 @@ private struct ItemListView: View {
 private struct ItemRow: View {
     @ObservedObject var model: AppModel
     let item: PurgeItem
+
+    private var isSelected: Bool { model.selectedIDs.contains(item.id) }
 
     var body: some View {
         HStack(spacing: 14) {
@@ -537,12 +596,6 @@ private struct ItemRow: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                if let project = item.project {
-                    Text("project: \(project.name)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
             }
 
             Spacer()
@@ -562,10 +615,19 @@ private struct ItemRow: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(
+            isSelected
+                ? Color.accentColor.opacity(0.10)
+                : Color(nsColor: .controlBackgroundColor)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
+                .stroke(
+                    isSelected
+                        ? Color.accentColor.opacity(0.45)
+                        : Color(nsColor: .separatorColor).opacity(0.6),
+                    lineWidth: 1
+                )
         )
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
