@@ -18,7 +18,7 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header><a class="brand" href="#main"><img src="icon.svg" alt="" width="40" height="40">Project Purge</a>
-<nav aria-label="Page"><a href="#features">Features</a><a href="#install">Install</a><a href="#questions">Questions</a><a href="https://davin-x.github.io/">More apps</a><a href="https://github.com/Davin-X/project-purge">Source<span aria-hidden="true"> ↗</span></a></nav></header>
+<nav aria-label="Page"><a href="#features">Features</a><a href="#install">Install</a><a href="#questions">Questions</a><a href="https://davin-x.github.io/">More apps</a><a href="https://github.com/Davin-X/project-purge">Source<span aria-hidden="true"> ↗</span></a><button id="theme" type="button" aria-label="Switch light or dark theme">◐</button></nav></header>
 <main id="main">
 <section class="hero">
 <img src="icon.svg" alt="" width="112" height="112">
@@ -27,7 +27,7 @@
 <a class="button" href="https://github.com/Davin-X/project-purge/releases/latest">Download for macOS ↗</a>
 <p class="small">Free and open source · macOS 13 or later · Apple silicon and Intel</p>
 <picture>
-<source media="(prefers-color-scheme: dark)" srcset="images/app-dark.jpg">
+<source id="dark-shot" media="(prefers-color-scheme: dark)" srcset="images/app-dark.jpg">
 <img class="shot" src="images/app-light.jpg" width="1600" height="1148" alt="Project Purge showing 44 GB reclaimable, a storage bar by category, and build folders and caches listed with their sizes">
 </picture>
 <p class="small">Shown with demo data.</p>
@@ -58,4 +58,18 @@
 </div></section>
 </main>
 <footer><span>Project Purge for macOS · not affiliated with Apple</span><span><a href="https://github.com/Davin-X/project-purge">Source</a> · <a href="https://github.com/Davin-X/project-purge/blob/main/LICENSE">MIT licensed</a> · <a href="https://github.com/Davin-X/project-purge/issues">Report an issue</a></span></footer>
+<script>
+const root = document.documentElement, system = matchMedia('(prefers-color-scheme: dark)');
+function apply(theme) {
+  if (theme !== 'light' && theme !== 'dark') return;
+  root.dataset.theme = theme;
+  document.getElementById('dark-shot').media = theme === 'dark' ? 'all' : 'not all';
+}
+try { apply(localStorage.getItem('theme')); } catch (e) {}
+document.getElementById('theme').onclick = () => {
+  const next = (root.dataset.theme || (system.matches ? 'dark' : 'light')) === 'dark' ? 'light' : 'dark';
+  apply(next);
+  try { localStorage.setItem('theme', next); } catch (e) {}
+};
+</script>
 </body></html>
