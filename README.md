@@ -117,18 +117,19 @@ not accepted.
   device support, and Docker data are plan-only. Toolchain/config homes that
   share the cache category (`~/.cargo`, `~/.m2/repository`) are also plan-only
   because they hold binaries and credentials, not just caches.
-- A finding inside a git repository is plan-only if git tracks any file in it
-  (for example a committed `dist/` in a GitHub Action, or committed `Pods/`).
-  If git cannot be run or fails, the move is refused too.
+- A finding that is a git repository, or sits inside one, is plan-only if git
+  tracks any file in it (for example a committed `dist/` in a GitHub Action, or
+  committed `Pods/`). If git cannot be run or fails, the move is refused too.
 - Immediately before each move, Project Purge rechecks the canonical path,
   device, inode, creation date, file count, and estimated bytes. A mismatch
   aborts that item, leaves it in place, and is reported as a failure.
 - Moves use the macOS Trash only. There is no permanent-delete fallback. If the
   Trash move fails, the item is left in place and reported.
-- A duplicate/unknown selection, a nested selection, a cancelled or limited
-  scan, or a scan issue on a selection, inside it, above it, or on a `--root`
-  you passed blocks the whole clean before anything moves. Issues elsewhere in
-  the scanned roots (an unreadable folder in another cache) do not block it.
+- A duplicate/unknown selection, a nested selection, a cancelled scan, a scan
+  that hit the entry limit, or a scan issue on a selection, inside it, above it,
+  or on a `--root` you passed blocks the whole clean before anything moves.
+  Issues elsewhere in the scanned roots (an unreadable folder in another cache)
+  and the depth limit do not block it.
 - At the `yes` prompt, Ctrl-C exits immediately; nothing has moved yet.
 - `--archive` and `--restore` remain disabled.
 

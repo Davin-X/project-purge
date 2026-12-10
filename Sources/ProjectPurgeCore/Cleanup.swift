@@ -106,7 +106,9 @@ public enum CleanupEngine {
         if summary.scan.cancelled {
             issues.append(ScanIssue(path: "", message: "Scan was cancelled; plan is incomplete."))
         }
-        for limit in summary.scan.limitsHit {
+        // The depth limit only hides folders from discovery; a selection that was
+        // found is still measured in full, so it does not block.
+        for limit in summary.scan.limitsHit where !limit.hasPrefix(ProjectPurgeScanner.depthLimitPrefix) {
             issues.append(ScanIssue(path: "", message: "\(limit) Plan may be incomplete."))
         }
         // Only issues that touch a selection, or a root the user passed, block this plan.
@@ -199,8 +201,9 @@ public enum CleanupEngine {
     /// Issues that block a `--clean` run before any move happens.
     public static func executionIssues(for plan: CleanupPlan) -> [ScanIssue] {
         var issues = plan.issues
+        var git = GitTrackedFiles()
         for entry in plan.items {
-            if let reason = moveBlock(entry.item) {
+            if let reason = moveBlock(entry.item, git: &git) {
                 issues.append(ScanIssue(
                     path: entry.item.path,
                     message: "\(reason); nothing was moved."
@@ -213,7 +216,15 @@ public enum CleanupEngine {
     /// Whether this exact finding may be moved. Category alone is not enough:
     /// a toolchain/config home can share a cache category.
     public static func isMoveable(_ item: PurgeItem) -> Bool {
-        moveBlock(item) == nil
+        var git = GitTrackedFiles()
+        return moveBlock(item, git: &git) == nil
+    }
+
+    /// Batched `isMoveable` for a whole scan: one `git ls-files` per repository
+    /// instead of one per finding. Returns the identities that may move.
+    public static func moveableIDs(_ items: [PurgeItem]) -> Set<FindingIdentity> {
+        var git = GitTrackedFiles()
+        return Set(items.filter { moveBlock($0, git: &git) == nil }.map(\.id))
     }
 
     /// A refusal result. Every planned item is reported as blocked and no mover
@@ -243,11 +254,12 @@ public enum CleanupEngine {
 
         var results: [CleanupResultItem] = []
         var cancelled = false
+        var git = GitTrackedFiles()
 
         items: for entry in plan.items {
             if configuration.isCancelled?() ?? false { cancelled = true; break }
 
-            if let reason = moveBlock(entry.item) {
+            if let reason = moveBlock(entry.item, git: &git) {
                 results.append(CleanupResultItem(
                     path: entry.item.path, category: entry.item.category,
                     outcome: .failed,
@@ -302,32 +314,88 @@ public enum CleanupEngine {
         case failed(String)
     }
 
-    private static func moveBlock(_ item: PurgeItem) -> String? {
+    private static func moveBlock(_ item: PurgeItem, git: inout GitTrackedFiles) -> String? {
         guard cleanableCategories.contains(item.category) else {
             return "\(item.category.rawValue) is plan-only in this build"
         }
         guard RootProviders.isMoveable(URL(fileURLWithPath: item.path)) else {
             return "This path is a toolchain or config home, plan-only in this build"
         }
-        if let project = item.project, !hasNoGitTrackedFiles(item.path, in: project.root) {
-            return "This path holds files tracked by git (or git could not check), plan-only"
+        // Check the folder and every parent, not just item.project: the folder can
+        // be a repository itself, or the scan root can sit inside one.
+        var directory = URL(fileURLWithPath: canonicalPath(item.path))
+        while directory.path != "/" {
+            if FileManager.default.fileExists(atPath: directory.path + "/.git"),
+               !git.hasNoTrackedFiles(item.path, in: directory.path) {
+                return "This path holds files tracked by git (or git could not check), plan-only"
+            }
+            directory.deleteLastPathComponent()
         }
         return nil
     }
 
-    /// True only when git runs cleanly and lists no tracked file under `path`.
-    /// Any failure (no git, broken repo) counts as tracked, so the move is refused.
-    private static func hasNoGitTrackedFiles(_ path: String, in repository: String) -> Bool {
-        let process = Process()
-        let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = ["-C", repository, "ls-files", "-z", "--", path]
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return false }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return process.terminationStatus == 0 && data.isEmpty
+    /// Caches one `git ls-files` result per repository for a scan or clean run.
+    /// A nil result means git could not check; callers treat that as tracked.
+    private struct GitTrackedFiles {
+        private var repositories: [String: Set<String>?] = [:]
+
+        mutating func hasNoTrackedFiles(_ path: String, in repository: String) -> Bool {
+            let root = CleanupEngine.canonicalPath(repository)
+            let tracked: Set<String>?
+            if let cached = repositories[root] {
+                tracked = cached
+            } else {
+                tracked = readTrackedFiles(in: root)
+                repositories[root] = tracked
+            }
+            guard let tracked else { return false }
+
+            let target = CleanupEngine.canonicalPath(path)
+            let relative: String
+            if target == root {
+                relative = ""
+            } else if target.hasPrefix(root + "/") {
+                relative = String(target.dropFirst(root.count + 1))
+            } else {
+                return false
+            }
+            guard !relative.isEmpty else { return tracked.isEmpty }
+            // Git may precompose macOS names; APFS is case-insensitive by default.
+            // Comparing folded paths makes a match more likely (fail closed).
+            let folded = Self.fold(relative)
+            let prefix = folded + "/"
+            return !tracked.contains { $0 == folded || $0.hasPrefix(prefix) }
+        }
+
+        private static func fold(_ path: String) -> String {
+            path.precomposedStringWithCanonicalMapping.lowercased()
+        }
+
+        /// Paths are relative to the repository root and folded for
+        /// case-insensitive comparison. An inherited `GIT_DIR` would override
+        /// `-C`, so the mutation-prone variables are cleared.
+        private func readTrackedFiles(in repository: String) -> Set<String>? {
+            let process = Process()
+            let output = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            process.arguments = ["-C", repository, "ls-files", "-z"]
+            process.standardOutput = output
+            process.standardError = FileHandle.nullDevice
+            var environment = ProcessInfo.processInfo.environment
+            for key in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+                        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                        "GIT_NAMESPACE", "GIT_COMMON_DIR"] {
+                environment.removeValue(forKey: key)
+            }
+            process.environment = environment
+            do { try process.run() } catch { return nil }
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { return nil }
+            return Set(data.split(separator: 0).map {
+                Self.fold(String(decoding: $0, as: UTF8.self))
+            })
+        }
     }
 
     private static func revalidate(

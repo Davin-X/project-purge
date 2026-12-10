@@ -155,6 +155,30 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Visible findings grouped by owning project, biggest group first.
+    var visibleGroups: [ItemGroup] {
+        let grouped = Dictionary(grouping: visibleItems) { $0.project?.root ?? "" }
+        return grouped.map { root, groupItems in
+            let project = groupItems.first?.project
+            return ItemGroup(
+                id: root.isEmpty ? "global" : root,
+                title: project?.name ?? "Global caches",
+                icon: project == nil ? "globe" : "folder",
+                root: project?.root,
+                items: groupItems.sorted {
+                    $0.estimatedAllocatedBytes != $1.estimatedAllocatedBytes
+                        ? $0.estimatedAllocatedBytes > $1.estimatedAllocatedBytes
+                        : $0.path < $1.path
+                },
+                totalBytes: groupItems.reduce(0) { $0 + $1.estimatedAllocatedBytes }
+            )
+        }.sorted {
+            $0.totalBytes != $1.totalBytes
+                ? $0.totalBytes > $1.totalBytes
+                : $0.title < $1.title
+        }
+    }
+
     static func size(_ bytes: UInt64) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
@@ -183,7 +207,6 @@ final class AppModel: ObservableObject {
             await MainActor.run {
                 guard let self else { return }
                 self.isCleaning = false
-                self.selectedIDs.removeAll()
                 self.cleanupReport = report
                 self.scan()
             }
@@ -204,28 +227,42 @@ final class AppModel: ObservableObject {
     }
 
     func scan() {
-        guard !isScanning else { return }
+        guard !isScanning, !isCleaning else { return }
         isScanning = true
         let configuration = configuration()
+        let folderPaths = projectFolders
         Task.detached { [weak self] in
             let summary = ProjectPurgeScanner.scan(configuration)
-            let moveable = Set(summary.items.filter(CleanupEngine.isMoveable).map(\.id))
+            let moveable = CleanupEngine.moveableIDs(summary.items)
+            let missing = folderPaths
+                .filter { !FileManager.default.fileExists(atPath: $0) }
+                .map { ScanIssue(path: $0, message: "Project folder does not exist.") }
+            let issues = summary.issues + missing
             await MainActor.run {
                 self?.moveableIDs = moveable
                 self?.items = summary.items
-                self?.issues = summary.issues
+                self?.issues = issues
                 self?.limitsHit = summary.scan.limitsHit
                 self?.wasCancelled = summary.scan.cancelled
                 // Keep only selections whose finding identity survived the rescan.
                 self?.selectedIDs.formIntersection(moveable)
                 self?.isScanning = false
-                let issueNote = summary.issues.isEmpty ? "" : " — \(summary.issues.count) scan issue(s)"
+                let issueNote = issues.isEmpty ? "" : " — \(issues.count) scan issue(s)"
                 self?.lastAction = summary.items.isEmpty
                     ? "No developer artifacts found\(issueNote)"
                     : "\(summary.items.count) items found\(issueNote)"
             }
         }
     }
+}
+
+struct ItemGroup: Identifiable {
+    let id: String
+    let title: String
+    let icon: String
+    let root: String?
+    let items: [PurgeItem]
+    let totalBytes: UInt64
 }
 
 private struct MainView: View {
@@ -243,9 +280,8 @@ private struct MainView: View {
                 ActionBarView(model: model)
             }
             .background(Color(nsColor: .windowBackgroundColor))
-            .toolbarBackground(.hidden, for: .windowToolbar)
         }
-        .searchable(text: $model.search, placement: .toolbar, prompt: "Search artifacts")
+        .searchable(text: $model.search, placement: .sidebar, prompt: "Search artifacts")
         .navigationTitle("Project Purge")
         .alert(trashTitle, isPresented: $model.confirmingTrash) {
             Button("Cancel", role: .cancel) {}
@@ -285,21 +321,21 @@ private struct WarningsView: View {
 
     var body: some View {
         if !model.issues.isEmpty || !model.limitsHit.isEmpty || model.wasCancelled {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 if model.wasCancelled {
-                    Text("Scan cancelled; results are partial.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Label("Scan cancelled; results are partial.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.primary)
                 }
                 ForEach(model.limitsHit, id: \.self) { limit in
-                    Text(limit)
-                        .font(.caption)
+                    Label(limit, systemImage: "info.circle")
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
                 ForEach(model.issues, id: \.self) { issue in
-                    Text("\(issue.path): \(issue.message)")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
+                    Label("\(issue.path): \(issue.message)", systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.primary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -322,44 +358,69 @@ private struct SidebarView: View {
 
     var body: some View {
         List(selection: selection) {
-            Section("Categories") {
-                row("All findings", count: model.items.count, icon: "square.stack")
+            Section {
+                row("All findings", count: model.items.count, icon: "square.stack",
+                    color: .accentColor, isSelected: model.category == nil)
                     .tag("all")
+                // Show every category so the sidebar spells out what the app covers.
                 ForEach(PurgeCategory.allCases, id: \.self) { category in
                     row(category.rawValue,
                         count: model.items.filter { $0.category == category }.count,
-                        icon: category.icon)
+                        icon: category.icon,
+                        color: category.color,
+                        isSelected: model.category == category)
                         .tag(category.rawValue)
                 }
+            } header: {
+                Text("Categories")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) {
-            HStack(spacing: 8) {
-                Circle().fill(model.isScanning ? .orange : .green).frame(width: 7, height: 7)
-                Text(model.isScanning ? "Scanning…" : "Local scan only")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                HStack(spacing: 8) {
+                    if model.isScanning {
+                        ProgressView().controlSize(.small)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Scanning…").font(.caption.weight(.medium))
+                            Text("Reading caches").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Image(systemName: "lock.shield")
+                            .foregroundStyle(.green)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Local scan only").font(.caption.weight(.medium))
+                            Text("Nothing leaves this Mac").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
         }
         .navigationSplitViewColumnWidth(min: 220, ideal: 240)
     }
 
-    private func row(_ title: String, count: Int, icon: String) -> some View {
+    private func row(_ title: String, count: Int, icon: String,
+                     color: Color, isSelected: Bool) -> some View {
         Label {
             HStack {
-                Text(title)
+                Text(title).foregroundStyle(.primary)
                 Spacer()
-                Text(count == 0 ? "—" : "\(count)")
+                Text("\(count)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
         } icon: {
-            Image(systemName: icon).foregroundStyle(.secondary)
+            Image(systemName: icon)
+                .symbolVariant(isSelected ? .fill : .none)
+                .foregroundStyle(color)
         }
     }
 }
@@ -371,21 +432,36 @@ private struct HeaderView: View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(model.category?.rawValue ?? "Developer storage")
-                    .font(.system(size: 24, weight: .bold))
+                    .font(.title2.bold())
                 Text(model.category == nil && model.search.isEmpty
                      ? model.lastAction
                      : "\(model.visibleItems.count) of \(model.items.count) items shown")
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button {
-                model.scan()
-            } label: {
-                Label(model.isScanning ? "Scanning…" : "Scan Again", systemImage: "arrow.clockwise")
+            if model.isScanning {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Scanning…").font(.callout.weight(.medium))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                .overlay(
+                    Capsule().stroke(Color.accentColor.opacity(0.35), lineWidth: 1)
+                )
+                .help("Scan in progress")
+            } else {
+                Button {
+                    model.scan()
+                } label: {
+                    Label("Scan Again", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(model.isCleaning)
+                .help("Scan again (⌘R)")
             }
-            .buttonStyle(.bordered)
-            .disabled(model.isScanning)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 18)
@@ -398,7 +474,7 @@ private struct StatusStripView: View {
     var body: some View {
         HStack {
             let visible = model.visibleItems
-            SummaryPill(title: "Found", value: visible.count.description)
+            SummaryPill(title: "Shown", value: visible.count.description)
             SummaryPill(title: "Total (est.)",
                         value: AppModel.size(visible.reduce(0) { $0 + $1.estimatedAllocatedBytes }))
             SummaryPill(title: "Selected (est.)", value: model.estimatedSelectedSize)
@@ -416,13 +492,17 @@ private struct SummaryPill: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(title).foregroundStyle(.secondary)
-            Text(value).fontWeight(.semibold)
+            Text(value).fontWeight(.semibold).monospacedDigit()
         }
         .font(.caption)
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(Color(nsColor: .controlBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
+        )
     }
 }
 
@@ -432,7 +512,7 @@ private struct ItemListView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 8) {
+            LazyVStack(spacing: 18) {
                 if items.isEmpty && model.isScanning {
                     ProgressView("Scanning…")
                         .padding(.top, 90)
@@ -440,8 +520,32 @@ private struct ItemListView: View {
                     EmptyStateView(filtered: !model.items.isEmpty, model: model)
                         .padding(.top, 90)
                 } else {
-                    ForEach(items) { item in
-                        ItemRow(model: model, item: item)
+                    ForEach(model.visibleGroups) { group in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Image(systemName: group.icon)
+                                    .foregroundStyle(.secondary)
+                                Text(group.title)
+                                    .font(.headline)
+                                if let root = group.root {
+                                    Text((root as NSString).abbreviatingWithTildeInPath)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .help(root)
+                                }
+                                Spacer()
+                                Text(AppModel.size(group.totalBytes))
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            .padding(.horizontal, 4)
+                            ForEach(group.items) { item in
+                                ItemRow(model: model, item: item)
+                            }
+                        }
                     }
                 }
             }
@@ -454,6 +558,8 @@ private struct ItemListView: View {
 private struct ItemRow: View {
     @ObservedObject var model: AppModel
     let item: PurgeItem
+
+    private var isSelected: Bool { model.selectedIDs.contains(item.id) }
 
     var body: some View {
         HStack(spacing: 14) {
@@ -472,7 +578,7 @@ private struct ItemRow: View {
 
             ZStack {
                 RoundedRectangle(cornerRadius: 9)
-                    .fill(item.category.color.opacity(0.12))
+                    .fill(item.category.color.opacity(0.16))
                 Image(systemName: item.category.icon)
                     .foregroundStyle(item.category.color)
             }
@@ -481,31 +587,30 @@ private struct ItemRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(item.name)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.body.weight(.semibold))
                     if !model.moveableIDs.contains(item.id) {
                         Text("Plan-only")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.secondary)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.primary)
                             .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .overlay(Capsule().stroke(Color.secondary.opacity(0.5)))
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.secondary.opacity(0.12)))
+                            .overlay(
+                                Capsule().stroke(
+                                    Color(nsColor: .separatorColor).opacity(0.7), lineWidth: 1
+                                )
+                            )
                     }
                 }
                 Text(item.detail)
-                    .font(.system(size: 12))
+                    .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(item.path)
                 if !item.evidence.isEmpty {
                     Text(item.evidence)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                if let project = item.project {
-                    Text("project: \(project.name)")
-                        .font(.system(size: 12))
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -514,7 +619,8 @@ private struct ItemRow: View {
             Spacer()
 
             Text(item.size)
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .font(.callout.weight(.semibold))
+                .monospacedDigit()
 
             Button {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
@@ -527,10 +633,19 @@ private struct ItemRow: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(
+            isSelected
+                ? Color.accentColor.opacity(0.10)
+                : Color(nsColor: .controlBackgroundColor)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.primary.opacity(0.055), lineWidth: 1)
+                .stroke(
+                    isSelected
+                        ? Color.accentColor.opacity(0.45)
+                        : Color(nsColor: .separatorColor).opacity(0.6),
+                    lineWidth: 1
+                )
         )
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
@@ -573,7 +688,8 @@ private struct ActionBarView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(model.estimatedSelectedSize)
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.title3.weight(.semibold))
+                    .monospacedDigit()
             }
             Spacer()
             if model.isCleaning {
@@ -586,7 +702,12 @@ private struct ActionBarView: View {
         .padding(.horizontal, 24)
         .padding(.vertical, 14)
         .background(.ultraThinMaterial)
-        .overlay(Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1), alignment: .top)
+        .overlay(
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor).opacity(0.6))
+                .frame(height: 1),
+            alignment: .top
+        )
     }
 }
 

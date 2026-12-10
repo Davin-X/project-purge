@@ -417,6 +417,63 @@ final class CleanupTests: XCTestCase {
         }
     }
 
+    func testArtifactNamedFolderThatIsAGitRepoIsPlanOnly() throws {
+        try withTemporaryDirectory { root in
+            let repo = root.appendingPathComponent("repo/dist")
+            try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+            try git(["init", "-q"], in: repo)
+            try writeFile(repo.appendingPathComponent("tracked.txt"))
+            try git(["add", "tracked.txt"], in: repo)
+
+            let plan = CleanupEngine.makePlan(
+                selections: [repo.path], configuration: configuration(root)
+            )
+            XCTAssertEqual(plan.items.count, 1)
+            // The scanner sees a build folder, not the repo inside it.
+            XCTAssertNil(plan.items.first?.item.project)
+            XCTAssertFalse(CleanupEngine.isMoveable(plan.items[0].item))
+            XCTAssertFalse(CleanupEngine.executionIssues(for: plan).isEmpty)
+
+            let mover = RecordingMover()
+            let result = CleanupEngine.execute(
+                plan: plan, configuration: configuration(root), mover: mover
+            )
+            XCTAssertTrue(mover.trashed.isEmpty)
+            XCTAssertEqual(result.results.map(\.outcome), [.failed])
+        }
+    }
+
+    func testTrackedFolderIsPlanOnlyWhenScanRootIsInsideRepo() throws {
+        try withTemporaryDirectory { root in
+            try git(["init", "-q"], in: root)
+            let sub = root.appendingPathComponent("packages/app")
+            let dist = sub.appendingPathComponent("dist")
+            let target = sub.appendingPathComponent("target")
+            try writeFile(dist.appendingPathComponent("index.js"))
+            try writeFile(target.appendingPathComponent("a.bin"))
+            try git(["add", "packages/app/dist/index.js"], in: root)
+
+            let summary = ProjectPurgeScanner.scan(customRoots: [sub])
+            XCTAssertEqual(summary.items.count, 2)
+            let moveable = CleanupEngine.moveableIDs(summary.items)
+            XCTAssertEqual(moveable, [summary.items.first { $0.name == "target" }!.id])
+        }
+    }
+
+    func testDepthLimitDoesNotBlockPlan() throws {
+        try withTemporaryDirectory { root in
+            let target = root.appendingPathComponent("target")
+            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(root.appendingPathComponent("a/b/file"))
+            let config = ScanConfiguration(roots: [root], rootsAreExplicit: true, maxDepth: 1)
+
+            XCTAssertFalse(ProjectPurgeScanner.scan(config).scan.limitsHit.isEmpty)
+            let plan = CleanupEngine.makePlan(selections: [target.path], configuration: config)
+            XCTAssertTrue(plan.issues.isEmpty, "\(plan.issues)")
+            XCTAssertEqual(plan.items.count, 1)
+        }
+    }
+
     func testUntrackedBuildFolderInRepoIsMoveable() throws {
         try withTemporaryDirectory { root in
             try git(["init", "-q"], in: root)
@@ -432,6 +489,25 @@ final class CleanupTests: XCTestCase {
                 plan: plan, configuration: configuration(root), mover: mover
             )
             XCTAssertEqual(result.results.map(\.outcome), [.moved])
+        }
+    }
+
+    func testMoveableIDsBatchGitCheck() throws {
+        try withTemporaryDirectory { root in
+            try git(["init", "-q"], in: root)
+            let tracked = root.appendingPathComponent("dist")
+            let untracked = root.appendingPathComponent("target")
+            try writeFile(tracked.appendingPathComponent("index.js"))
+            try writeFile(untracked.appendingPathComponent("a.bin"))
+            try git(["add", "dist/index.js"], in: root)
+
+            let summary = ProjectPurgeScanner.scan(customRoots: [root])
+            XCTAssertEqual(summary.items.count, 2)
+            let moveable = CleanupEngine.moveableIDs(summary.items)
+
+            XCTAssertEqual(moveable.count, 1)
+            XCTAssertTrue(moveable.contains(summary.items.first { $0.name == "target" }!.id))
+            XCTAssertFalse(moveable.contains(summary.items.first { $0.name == "dist" }!.id))
         }
     }
 
