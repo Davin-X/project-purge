@@ -289,21 +289,21 @@ private struct WarningsView: View {
 
     var body: some View {
         if !model.issues.isEmpty || !model.limitsHit.isEmpty || model.wasCancelled {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 if model.wasCancelled {
-                    Text("Scan cancelled; results are partial.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Label("Scan cancelled; results are partial.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.primary)
                 }
                 ForEach(model.limitsHit, id: \.self) { limit in
-                    Text(limit)
-                        .font(.caption)
+                    Label(limit, systemImage: "info.circle")
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
                 ForEach(model.issues, id: \.self) { issue in
-                    Text("\(issue.path): \(issue.message)")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
+                    Label("\(issue.path): \(issue.message)", systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.primary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -377,11 +377,11 @@ private struct HeaderView: View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(model.category?.rawValue ?? "Developer storage")
-                    .font(.system(size: 24, weight: .bold))
+                    .font(.title2.bold())
                 Text(model.category == nil && model.search.isEmpty
                      ? model.lastAction
                      : "\(model.visibleItems.count) of \(model.items.count) items shown")
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -422,13 +422,17 @@ private struct SummaryPill: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(title).foregroundStyle(.secondary)
-            Text(value).fontWeight(.semibold)
+            Text(value).fontWeight(.semibold).monospacedDigit()
         }
         .font(.caption)
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(Color(nsColor: .controlBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
+        )
     }
 }
 
@@ -478,7 +482,7 @@ private struct ItemRow: View {
 
             ZStack {
                 RoundedRectangle(cornerRadius: 9)
-                    .fill(item.category.color.opacity(0.12))
+                    .fill(item.category.color.opacity(0.16))
                 Image(systemName: item.category.icon)
                     .foregroundStyle(item.category.color)
             }
@@ -487,31 +491,36 @@ private struct ItemRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(item.name)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.body.weight(.semibold))
                     if !model.moveableIDs.contains(item.id) {
                         Text("Plan-only")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.secondary)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.primary)
                             .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .overlay(Capsule().stroke(Color.secondary.opacity(0.5)))
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.secondary.opacity(0.12)))
+                            .overlay(
+                                Capsule().stroke(
+                                    Color(nsColor: .separatorColor).opacity(0.7), lineWidth: 1
+                                )
+                            )
                     }
                 }
                 Text(item.detail)
-                    .font(.system(size: 12))
+                    .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(item.path)
                 if !item.evidence.isEmpty {
                     Text(item.evidence)
-                        .font(.system(size: 12))
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 if let project = item.project {
                     Text("project: \(project.name)")
-                        .font(.system(size: 12))
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -520,7 +529,8 @@ private struct ItemRow: View {
             Spacer()
 
             Text(item.size)
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .font(.callout.weight(.semibold))
+                .monospacedDigit()
 
             Button {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
@@ -536,7 +546,7 @@ private struct ItemRow: View {
         .background(Color(nsColor: .controlBackgroundColor))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.primary.opacity(0.055), lineWidth: 1)
+                .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
@@ -579,7 +589,8 @@ private struct ActionBarView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(model.estimatedSelectedSize)
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.title3.weight(.semibold))
+                    .monospacedDigit()
             }
             Spacer()
             if model.isCleaning {
@@ -592,7 +603,12 @@ private struct ActionBarView: View {
         .padding(.horizontal, 24)
         .padding(.vertical, 14)
         .background(.ultraThinMaterial)
-        .overlay(Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1), alignment: .top)
+        .overlay(
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor).opacity(0.6))
+                .frame(height: 1),
+            alignment: .top
+        )
     }
 }
 
