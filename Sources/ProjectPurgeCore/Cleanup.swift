@@ -98,6 +98,9 @@ public enum CleanupEngine {
         .buildFolder, .packageCache, .xcodeCache
     ]
 
+    private static let xcodeRunningReason =
+        "Xcode or xcodebuild is running, so DerivedData is plan-only until you quit it and scan again"
+
     /// True while Xcode or a terminal build may be writing DerivedData.
     public static func isXcodeRunning() -> Bool {
         let process = Process()
@@ -310,6 +313,16 @@ public enum CleanupEngine {
 
             if configuration.isCancelled?() ?? false { cancelled = true; break }
 
+            // Measuring a large folder takes a while; Xcode may have started since the check above.
+            if entry.item.category == .xcodeCache, xcodeRunning() {
+                results.append(CleanupResultItem(
+                    path: entry.item.path, category: entry.item.category,
+                    outcome: .failed, message: "\(xcodeRunningReason); nothing was moved.",
+                    trashedPath: nil
+                ))
+                continue
+            }
+
             do {
                 let trashed = try mover.trash(URL(fileURLWithPath: entry.item.path))
                 results.append(CleanupResultItem(
@@ -344,6 +357,10 @@ public enum CleanupEngine {
         guard cleanableCategories.contains(item.category) else {
             return "\(item.category.rawValue) is plan-only in this build"
         }
+        // Any folder can be named DerivedData; only the one at Xcode's own location is known to be a cache.
+        if item.category == .xcodeCache, RootProviders.match(for: URL(fileURLWithPath: item.path)) == nil {
+            return "Only Xcode's own DerivedData folder can be moved, so this one is plan-only"
+        }
         guard RootProviders.isMoveable(URL(fileURLWithPath: item.path)) else {
             return "This path is a toolchain or config home, plan-only in this build"
         }
@@ -361,7 +378,7 @@ public enum CleanupEngine {
             directory.deleteLastPathComponent()
         }
         if item.category == .xcodeCache, xcodeRunning() {
-            return "Xcode is open, so DerivedData is plan-only until you quit it and scan again"
+            return xcodeRunningReason
         }
         return nil
     }

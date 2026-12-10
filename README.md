@@ -131,8 +131,9 @@ not accepted.
 - `--clean` prints the same plan and refuses without `--yes`. On a TTY it also
   requires typing `yes`. On a non-TTY, `--yes` is the confirmation.
 - Only build folders (for example `node_modules`, `target`), package caches and
-  Xcode `DerivedData` may be moved in this build. `DerivedData` is plan-only
-  while Xcode or `xcodebuild` is running. Archives, simulator data, device
+  `~/Library/Developer/Xcode/DerivedData` may be moved in this build. It is
+  plan-only while Xcode or `xcodebuild` is running, and any other folder named
+  `DerivedData` is always plan-only. Archives, simulator data, device
   support, and container data are plan-only. Toolchain/config homes that
   share the cache category (`~/.cargo`, `~/.m2/repository`, `~/.cache`,
   `~/.rustup`, `~/.pub-cache`, the Android SDK) are also plan-only because they
