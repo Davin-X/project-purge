@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="A free Mac app that finds node_modules, build folders, Xcode data and package caches, and moves what you pick to the Trash.">
+<title>Project Purge · A developer disk cleaner for macOS</title>
+<link rel="canonical" href="https://davin-x.github.io/project-purge/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Project Purge for macOS">
+<meta property="og:description" content="See what's eating your developer disk. Clean it without fear.">
+<meta property="og:url" content="https://davin-x.github.io/project-purge/">
+<meta property="og:image" content="https://davin-x.github.io/project-purge/images/app-dark.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><a class="brand" href="#main"><img src="icon.svg" alt="" width="40" height="40">Project Purge</a>
+<nav aria-label="Page"><a href="#features">Features</a><a href="#install">Install</a><a href="#questions">Questions</a><a href="https://davin-x.github.io/">More apps</a><a href="https://github.com/Davin-X/project-purge">Source<span aria-hidden="true"> ↗</span></a></nav></header>
+<main id="main">
+<section class="hero">
+<img src="icon.svg" alt="" width="112" height="112">
+<h1>See what’s eating your developer disk.</h1>
+<p>Project Purge finds <code>node_modules</code>, build folders, Xcode data and package caches, shows how big they are, and moves only what you pick to the Trash.</p>
+<a class="button" href="https://github.com/Davin-X/project-purge/releases/latest">Download for macOS ↗</a>
+<p class="small">Free and open source · macOS 13 or later · Apple silicon and Intel</p>
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="images/app-dark.jpg">
+<img class="shot" src="images/app-light.jpg" width="1600" height="1148" alt="Project Purge showing 44 GB reclaimable, a storage bar by category, and build folders and caches listed with their sizes">
+</picture>
+<p class="small">Shown with demo data.</p>
+</section>
+
+<section class="chapter" id="features"><h2>Features</h2><div>
+<h3>Build folders</h3><p><code>node_modules</code>, <code>Pods</code>, <code>target</code>, <code>build</code>, <code>dist</code>, <code>.next</code>, <code>.venv</code> and more, grouped by repository.</p>
+<h3>Caches</h3><p>Package manager caches, Xcode DerivedData, AI tool caches and retired editor extensions.</p>
+<h3>Filter by age</h3><p>Find build folders in projects you have not touched for months.</p>
+<h3>Trash only</h3><p>Scanning never changes a file. Nothing is permanently deleted, and only the items you select and confirm are moved.</p>
+<h3>Your work is protected</h3><p>Each folder is checked again just before it moves. Folders with git-tracked files, or a repository inside, stay put.</p>
+</div></section>
+
+<section class="chapter" id="install"><h2>Install</h2><div>
+<ol>
+<li>Download <b>ProjectPurge.dmg</b> from the <a href="https://github.com/Davin-X/project-purge/releases/latest">latest release</a> and open it.</li>
+<li>Drag <b>Project Purge</b> onto <b>Applications</b>.</li>
+<li>The app is not notarized (Apple’s malware check), so macOS blocks it the first time. Run this once in Terminal. It skips that check, so only do it for a copy you trust.</li>
+</ol>
+<pre><code>xattr -dr com.apple.quarantine "/Applications/Project Purge.app"</code></pre>
+<p>Then open Project Purge. Prefer to build it yourself? See the <a href="https://github.com/Davin-X/project-purge#-install">README</a>.</p>
+</div></section>
+
+<section class="chapter" id="questions"><h2>Common questions</h2><div>
+<details><summary>Can it delete my work?</summary><p>It never deletes permanently. It moves the items you confirm to the Trash, so you can put them back until you empty it.</p></details>
+<details><summary>What does it send over the network?</summary><p>Only an update check, when you choose <b>Check for Updates…</b>. It asks GitHub for the latest release.</p></details>
+<details><summary>Is there a command-line tool?</summary><p>Yes, built from source. See the <a href="https://github.com/Davin-X/project-purge#-command-line">command-line guide</a>.</p></details>
+</div></section>
+</main>
+<footer><span>Project Purge for macOS · not affiliated with Apple</span><span><a href="https://github.com/Davin-X/project-purge">Source</a> · <a href="https://github.com/Davin-X/project-purge/blob/main/LICENSE">MIT licensed</a> · <a href="https://github.com/Davin-X/project-purge/issues">Report an issue</a></span></footer>
+</body></html>
