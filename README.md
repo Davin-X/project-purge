@@ -2,11 +2,11 @@
 
 **Understand developer disk usage. Change nothing by default.**
 
-Project Purge is a macOS command-line tool that scans developer cache locations
-and project folders you point it at, then reports what it finds. Scanning and
-planning are read-only. `--clean` moves only explicitly selected build folders
-and package caches to the macOS Trash; it never permanently deletes, archives,
-or restores a file.
+Project Purge is a macOS app and command-line tool that scans developer cache
+locations and project folders you point it at, then reports what it finds.
+Scanning and planning are read-only. Cleaning moves only the build folders and
+package caches you select to the macOS Trash; it never permanently deletes,
+archives, or restores a file.
 
 > Evidence first. Cleanup only on an explicit, revalidated selection.
 
