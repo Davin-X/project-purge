@@ -3,23 +3,6 @@ import Dispatch
 import Darwin
 import ProjectPurgeCore
 
-final class CancellationFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var cancelled = false
-
-    func cancel() {
-        lock.lock()
-        cancelled = true
-        lock.unlock()
-    }
-
-    var isCancelled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return cancelled
-    }
-}
-
 let arguments = Array(CommandLine.arguments.dropFirst())
 let json = arguments.contains("--json")
 

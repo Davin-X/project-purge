@@ -2,11 +2,11 @@
 
 **Understand developer disk usage. Change nothing by default.**
 
-Project Purge is a macOS command-line tool that scans developer cache locations
-and project folders you point it at, then reports what it finds. Scanning and
-planning are read-only. `--clean` moves only explicitly selected build folders
-and package caches to the macOS Trash; it never permanently deletes, archives,
-or restores a file.
+Project Purge is a macOS app and command-line tool that scans developer cache
+locations and project folders you point it at, then reports what it finds.
+Scanning and planning are read-only. Cleaning moves only the build folders and
+package caches you select to the macOS Trash; it never permanently deletes,
+archives, or restores a file.
 
 > Evidence first. Cleanup only on an explicit, revalidated selection.
 
@@ -115,8 +115,11 @@ not accepted.
 - Only `.buildFolder` (for example `node_modules`, `target`) and `.packageCache`
   findings may be moved in this build. Xcode caches, archives, simulator data,
   device support, and Docker data are plan-only. Toolchain/config homes that
-  share the cache category (`~/.cargo`, `~/.m2/repository`) are also plan-only
-  because they hold binaries and credentials, not just caches.
+  share the cache category (`~/.cargo`, `~/.m2/repository`, `~/.cache`) are also
+  plan-only because they can hold binaries and credentials, not just caches.
+- A folder named `build`, `dist` or `target` is plan-only unless a project file
+  (`package.json`, `Cargo.toml`, `pom.xml`, `build.gradle`, `pyproject.toml`,
+  `CMakeLists.txt` and similar) sits beside it.
 - A finding that is a git repository, or sits inside one, is plan-only if git
   tracks any file in it (for example a committed `dist/` in a GitHub Action, or
   committed `Pods/`). If git cannot be run or fails, the move is refused too.

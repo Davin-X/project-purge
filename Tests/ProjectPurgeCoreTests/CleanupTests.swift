@@ -89,6 +89,8 @@ final class CleanupTests: XCTestCase {
             .appendingPathComponent("project-purge-clean-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
+        // So that only the rule under test can make `target` or `dist` plan-only.
+        try writeFile(root.appendingPathComponent("package.json"))
         try body(root)
     }
 
@@ -325,6 +327,7 @@ final class CleanupTests: XCTestCase {
             let homes = [
                 root.appendingPathComponent(".cargo"),
                 root.appendingPathComponent(".m2/repository"),
+                root.appendingPathComponent(".cache"),
             ]
             for home in homes {
                 try writeFile(home.appendingPathComponent("bin/tool"))
@@ -419,6 +422,7 @@ final class CleanupTests: XCTestCase {
 
     func testArtifactNamedFolderThatIsAGitRepoIsPlanOnly() throws {
         try withTemporaryDirectory { root in
+            try writeFile(root.appendingPathComponent("repo/package.json"))
             let repo = root.appendingPathComponent("repo/dist")
             try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
             try git(["init", "-q"], in: repo)
@@ -449,6 +453,7 @@ final class CleanupTests: XCTestCase {
             let sub = root.appendingPathComponent("packages/app")
             let dist = sub.appendingPathComponent("dist")
             let target = sub.appendingPathComponent("target")
+            try writeFile(sub.appendingPathComponent("package.json"))
             try writeFile(dist.appendingPathComponent("index.js"))
             try writeFile(target.appendingPathComponent("a.bin"))
             try git(["add", "packages/app/dist/index.js"], in: root)
@@ -471,6 +476,18 @@ final class CleanupTests: XCTestCase {
             let plan = CleanupEngine.makePlan(selections: [target.path], configuration: config)
             XCTAssertTrue(plan.issues.isEmpty, "\(plan.issues)")
             XCTAssertEqual(plan.items.count, 1)
+        }
+    }
+
+    func testBuildFolderNeedsAProjectFileBesideIt() throws {
+        try withTemporaryDirectory { root in
+            let photos = root.appendingPathComponent("photos")
+            try writeFile(photos.appendingPathComponent("build/a.jpg"))
+            let item = try XCTUnwrap(ProjectPurgeScanner.scan(customRoots: [photos]).items.first)
+            XCTAssertFalse(CleanupEngine.isMoveable(item))
+
+            try writeFile(photos.appendingPathComponent("package.json"))
+            XCTAssertTrue(CleanupEngine.isMoveable(item))
         }
     }
 
