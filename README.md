@@ -117,9 +117,9 @@ not accepted.
   device support, and Docker data are plan-only. Toolchain/config homes that
   share the cache category (`~/.cargo`, `~/.m2/repository`) are also plan-only
   because they hold binaries and credentials, not just caches.
-- A finding inside a git repository is plan-only if git tracks any file in it
-  (for example a committed `dist/` in a GitHub Action, or committed `Pods/`).
-  If git cannot be run or fails, the move is refused too.
+- A finding that is a git repository, or sits inside one, is plan-only if git
+  tracks any file in it (for example a committed `dist/` in a GitHub Action, or
+  committed `Pods/`). If git cannot be run or fails, the move is refused too.
 - Immediately before each move, Project Purge rechecks the canonical path,
   device, inode, creation date, file count, and estimated bytes. A mismatch
   aborts that item, leaves it in place, and is reported as a failure.

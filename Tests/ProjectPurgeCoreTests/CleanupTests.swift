@@ -417,6 +417,32 @@ final class CleanupTests: XCTestCase {
         }
     }
 
+    func testArtifactNamedFolderThatIsAGitRepoIsPlanOnly() throws {
+        try withTemporaryDirectory { root in
+            let repo = root.appendingPathComponent("repo/dist")
+            try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+            try git(["init", "-q"], in: repo)
+            try writeFile(repo.appendingPathComponent("tracked.txt"))
+            try git(["add", "tracked.txt"], in: repo)
+
+            let plan = CleanupEngine.makePlan(
+                selections: [repo.path], configuration: configuration(root)
+            )
+            XCTAssertEqual(plan.items.count, 1)
+            // The scanner sees a build folder, not the repo inside it.
+            XCTAssertNil(plan.items.first?.item.project)
+            XCTAssertFalse(CleanupEngine.isMoveable(plan.items[0].item))
+            XCTAssertFalse(CleanupEngine.executionIssues(for: plan).isEmpty)
+
+            let mover = RecordingMover()
+            let result = CleanupEngine.execute(
+                plan: plan, configuration: configuration(root), mover: mover
+            )
+            XCTAssertTrue(mover.trashed.isEmpty)
+            XCTAssertEqual(result.results.map(\.outcome), [.failed])
+        }
+    }
+
     func testUntrackedBuildFolderInRepoIsMoveable() throws {
         try withTemporaryDirectory { root in
             try git(["init", "-q"], in: root)

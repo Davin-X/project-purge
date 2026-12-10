@@ -319,6 +319,13 @@ public enum CleanupEngine {
         guard RootProviders.isMoveable(URL(fileURLWithPath: item.path)) else {
             return "This path is a toolchain or config home, plan-only in this build"
         }
+        // A folder named like an artifact can itself be a repository root. The
+        // scanner does not descend into artifacts, so item.project may be nil.
+        let path = canonicalPath(item.path)
+        if FileManager.default.fileExists(atPath: path + "/.git"),
+           !git.hasNoTrackedFiles(path, in: path) {
+            return "This path is a git repository with tracked files (or git could not check), plan-only"
+        }
         if let project = item.project, !git.hasNoTrackedFiles(item.path, in: project.root) {
             return "This path holds files tracked by git (or git could not check), plan-only"
         }
