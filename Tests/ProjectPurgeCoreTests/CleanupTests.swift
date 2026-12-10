@@ -212,6 +212,28 @@ final class CleanupTests: XCTestCase {
         }
     }
 
+    func testDerivedDataMovesOnlyWhileXcodeIsClosed() throws {
+        try withTemporaryDirectory { root in
+            let derived = root.appendingPathComponent("DerivedData")
+            try writeFile(derived.appendingPathComponent("a.o"))
+            let plan = CleanupEngine.makePlan(selections: [derived.path], configuration: configuration(root))
+            XCTAssertEqual(plan.items.first?.item.category, .xcodeCache)
+            XCTAssertTrue(CleanupEngine.executionIssues(for: plan, xcodeRunning: { false }).isEmpty)
+            XCTAssertFalse(CleanupEngine.executionIssues(for: plan, xcodeRunning: { true }).isEmpty)
+
+            // Xcode opened after the plan was made: the last check before the move still refuses.
+            let mover = RecordingMover()
+            let blocked = CleanupEngine.execute(plan: plan, configuration: configuration(root),
+                                                mover: mover, xcodeRunning: { true })
+            XCTAssertEqual(blocked.failures, 1)
+            XCTAssertTrue(mover.trashed.isEmpty)
+
+            let moved = CleanupEngine.execute(plan: plan, configuration: configuration(root),
+                                              mover: mover, xcodeRunning: { false })
+            XCTAssertEqual(moved.moved, 1)
+        }
+    }
+
     func testExecuteAbortsWhenIdentityChanged() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("target")

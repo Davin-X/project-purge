@@ -153,10 +153,7 @@ private struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Open System Settings") {
-                        NSWorkspace.shared.open(URL(string:
-                            "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
-                    }
+                    Button("Open System Settings") { openFullDiskAccessSettings() }
                 }
             }
 
@@ -320,7 +317,7 @@ final class AppModel: ObservableObject {
             .sorted { $0.bytes > $1.bytes }
     }
 
-    static func size(_ bytes: UInt64) -> String {
+    nonisolated static func size(_ bytes: UInt64) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
         formatter.allowsNonnumericFormatting = false  // "0 KB", not "Zero KB"
@@ -348,7 +345,9 @@ final class AppModel: ObservableObject {
             let result = blocking.isEmpty
                 ? CleanupEngine.execute(plan: plan, configuration: configuration)
                 : CleanupEngine.blocked(plan: plan, issues: blocking)
-            let report = AppModel.report(result)
+            let report = AppModel.report(result, bytes: Dictionary(
+                plan.items.map { ($0.item.path, $0.inventory.estimatedAllocatedBytes) },
+                uniquingKeysWith: { first, _ in first }))
             await MainActor.run {
                 guard let self else { return }
                 self.isCleaning = false
@@ -358,17 +357,65 @@ final class AppModel: ObservableObject {
         }
     }
 
-    nonisolated static func report(_ result: CleanupResult) -> String {
+    /// `bytes` is the planned size of each selected path.
+    nonisolated static func report(_ result: CleanupResult, bytes: [String: UInt64]) -> String {
+        func line(_ path: String, _ message: String) -> String {
+            let text = message.replacingOccurrences(of: "plan-only", with: "review only")
+            return path.isEmpty ? text : "\((path as NSString).abbreviatingWithTildeInPath): \(text)"
+        }
         var lines: [String] = []
         if !result.issues.isEmpty {
             lines.append("Nothing was moved:")
-            lines += result.issues.map { $0.path.isEmpty ? $0.message : "\($0.path): \($0.message)" }
+            lines += result.issues.map { line($0.path, $0.message) }
         } else {
-            lines.append("\(result.moved) moved to the Trash.")
-            lines += result.results.filter { $0.outcome == .failed }.map { "\($0.path): \($0.message)" }
+            let moved = result.results.filter { $0.outcome == .moved }
+            if moved.isEmpty {
+                lines.append("Nothing was moved.")
+            } else {
+                let total = moved.reduce(0) { $0 + (bytes[$1.path] ?? 0) }
+                lines.append("Moved \(moved.count == 1 ? "1 item" : "\(moved.count) items") (about \(size(total))) to the Trash. "
+                             + "Empty the Trash to get the space back.")
+            }
+            lines += result.results.filter { $0.outcome == .failed }.map { line($0.path, $0.message) }
             if result.cancelled { lines.append("Stopped before all items were moved.") }
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// Core scan messages are written for the command line; say them plainly here.
+    nonisolated static func plainNote(_ issue: ScanIssue) -> String {
+        let name = RootProviders.match(for: URL(fileURLWithPath: issue.path))?.evidence
+            ?? (issue.path as NSString).abbreviatingWithTildeInPath
+        let message = issue.message
+        if message.hasPrefix("Could not read directory") {
+            return "Couldn’t open \(name), so its size may be missing. Full Disk Access may fix this."
+        }
+        if message.hasPrefix("Could not read file metadata") || message.hasPrefix("Could not enumerate") {
+            return "Couldn’t read \(name), so its size may be missing."
+        }
+        if message.hasPrefix("Root is a symlink") {
+            return "\(name) is a link to another folder, so it was skipped. Add the real folder in Settings."
+        }
+        if message.hasPrefix("Root is inside another") {
+            return "\(name) is inside another scanned folder, so it is counted once."
+        }
+        if message.hasSuffix("does not exist.") {
+            return "\(name) no longer exists. You can remove it in Settings."
+        }
+        if message.hasPrefix("No scan roots") {
+            return "Nothing to scan yet. Add a project folder in Settings."
+        }
+        return "\(name): \(message)"
+    }
+
+    nonisolated static func plainLimit(_ limit: String) -> String {
+        if limit.hasPrefix("Maximum entries") {
+            return "There were too many files to count them all, so some sizes may be low."
+        }
+        if limit.hasPrefix("Skipped folders nested deeper") {
+            return "Very deeply nested folders were skipped."
+        }
+        return limit
     }
 
     func scan() {
@@ -544,6 +591,11 @@ private struct TrashConfirmationView: View {
     }
 }
 
+private func openFullDiskAccessSettings() {
+    NSWorkspace.shared.open(URL(string:
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+}
+
 /// One chip in the header; the full messages, with their long paths, open on click.
 private struct WarningsView: View {
     @ObservedObject var model: AppModel
@@ -576,11 +628,15 @@ private struct WarningsView: View {
                             Text("Scan cancelled; results are partial.")
                         }
                         ForEach(model.limitsHit, id: \.self) { limit in
-                            Label(limit, systemImage: "info.circle")
+                            Label(AppModel.plainLimit(limit), systemImage: "info.circle")
                         }
                         ForEach(model.issues, id: \.self) { issue in
-                            Label("\(issue.path): \(issue.message)", systemImage: "exclamationmark.triangle.fill")
+                            Label(AppModel.plainNote(issue), systemImage: "exclamationmark.triangle.fill")
                                 .textSelection(.enabled)
+                                .help(issue.path)
+                        }
+                        if model.issues.contains(where: { $0.message.hasPrefix("Could not read directory") }) {
+                            Button("Open Full Disk Access") { openFullDiskAccessSettings() }
                         }
                     }
                     .font(.callout)
