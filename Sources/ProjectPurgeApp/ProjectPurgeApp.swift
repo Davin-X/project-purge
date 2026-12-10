@@ -280,7 +280,6 @@ private struct MainView: View {
                 ActionBarView(model: model)
             }
             .background(Color(nsColor: .windowBackgroundColor))
-            .toolbarBackground(.hidden, for: .windowToolbar)
         }
         .searchable(text: $model.search, placement: .sidebar, prompt: "Search artifacts")
         .navigationTitle("Project Purge")
@@ -360,13 +359,16 @@ private struct SidebarView: View {
     var body: some View {
         List(selection: selection) {
             Section {
-                row("All findings", count: model.items.count, icon: "square.stack")
+                row("All findings", count: model.items.count, icon: "square.stack",
+                    color: .accentColor, isSelected: model.category == nil)
                     .tag("all")
                 // Show every category so the sidebar spells out what the app covers.
                 ForEach(PurgeCategory.allCases, id: \.self) { category in
                     row(category.rawValue,
                         count: model.items.filter { $0.category == category }.count,
-                        icon: category.icon)
+                        icon: category.icon,
+                        color: category.color,
+                        isSelected: model.category == category)
                         .tag(category.rawValue)
                 }
             } header: {
@@ -377,21 +379,35 @@ private struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) {
-            HStack(spacing: 8) {
-                Circle().fill(model.isScanning ? .orange : .green).frame(width: 7, height: 7)
-                Text(model.isScanning ? "Scanning…" : "Local scan only")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                HStack(spacing: 8) {
+                    if model.isScanning {
+                        ProgressView().controlSize(.small)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Scanning…").font(.caption.weight(.medium))
+                            Text("Reading caches").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Image(systemName: "lock.shield")
+                            .foregroundStyle(.green)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Local scan only").font(.caption.weight(.medium))
+                            Text("Nothing leaves this Mac").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
         }
         .navigationSplitViewColumnWidth(min: 220, ideal: 240)
     }
 
-    private func row(_ title: String, count: Int, icon: String) -> some View {
+    private func row(_ title: String, count: Int, icon: String,
+                     color: Color, isSelected: Bool) -> some View {
         Label {
             HStack {
                 Text(title).foregroundStyle(.primary)
@@ -402,7 +418,9 @@ private struct SidebarView: View {
                     .monospacedDigit()
             }
         } icon: {
-            Image(systemName: icon).foregroundStyle(.secondary)
+            Image(systemName: icon)
+                .symbolVariant(isSelected ? .fill : .none)
+                .foregroundStyle(color)
         }
     }
 }
