@@ -19,6 +19,7 @@ archives, or restores a file.
   caches, simulator data, device support, and Docker data
 - Groups findings under their repository (a directory with a `.git` child)
 - Reports each finding's path, category, evidence, and **estimated** allocated size
+- Shows how long ago build folders were last worked on, and can filter by age
 - Suppresses nested findings: a reported artifact owns its descendants
 - Plans a move without touching files, then moves only what you explicitly select
 - Revalidates identity, file count, and bytes immediately before each move
@@ -35,6 +36,10 @@ Known limits:
   itself a symlink is reported as an issue; pass its target with `--root`.
 - Traversal stops at `--max-depth` (default 12) and `--max-entries`
   (default 1,000,000). Hitting either is reported and exits `1`.
+- Age means the newest modification date of a regular file in the folder that
+  holds a build-folder finding, ignoring build folders and `.git`. Package
+  caches, unreadable folders, and runs that hit a limit have no age; they are
+  hidden by every age filter except "Any age".
 - Clean revalidation compares device, inode, creation date, file count, and
   estimated bytes. It is a coarse inventory check, not a per-file manifest, and
   a change between validation and the Trash move is still possible.
@@ -71,15 +76,16 @@ swift run ProjectPurgeApp   # GUI: browse findings, move selected ones to the Tr
 
 The SwiftUI app in `Sources/ProjectPurgeApp` is a real SwiftPM target. It scans
 the default roots plus any project folders added with **File › Add Project
-Folder…** (or in Settings), shows findings with evidence and scan warnings, and labels
-all sizes as estimates. **Move to Trash…** asks for confirmation, then runs the
-same checks as `--clean` (fresh rescan, plan-only items refused) before moving
-the selected findings to the Trash.
+Folder…** (or in Settings), shows findings with evidence, age, and scan warnings,
+and labels all sizes as estimates. The Age menu shows any age, at least 1 month,
+3 months, or 6 months; changing it deselects findings it hides. **Move to Trash…**
+asks for confirmation, then runs the same checks as `--clean` (fresh rescan,
+plan-only items refused) before moving the selected findings to the Trash.
 
 ## CLI
 
 ```sh
-project-purge [--scan] [--root PATH]... [--max-depth N] [--max-entries N] [--json]
+project-purge [--scan] [--root PATH]... [--max-depth N] [--max-entries N] [--older-than DAYS] [--json]
 project-purge --plan  --select PATH... [--root PATH]... [--json]
 project-purge --clean --select PATH... --yes [--root PATH]... [--json]
 project-purge --version-shelf [--json]
@@ -100,6 +106,11 @@ project-purge --version-shelf [--json]
   `Archives` is a normal root, so each `.xcarchive` is its own finding.
 - Findings inside a directory with a `.git` child get a `project` reference;
   nested repositories override the outer repository. Cache buckets are ungrouped.
+- Text output shows each finding's age as "changed N ago". `--older-than DAYS`
+  lists only findings that are at least that many days old; findings with an
+  unknown age are excluded. It applies to `--scan` only.
+- JSON items include `lastModified` as an ISO 8601 timestamp, or omit the key
+  when the age is unknown.
 
 ### Plan and clean
 
@@ -167,8 +178,9 @@ Text mode prints findings plus a one-line estimation note. JSON is an object:
 ```
 
 Each item carries `identity` (stable across scans), `evidence`,
-`estimatedAllocatedBytes`, `fileCount`, `category`, `path`, `detail`, and an
-optional `project` (`{ "name", "root" }`, omitted for cache buckets).
+`estimatedAllocatedBytes`, `fileCount`, `category`, `path`, `detail`, an
+optional `project` (`{ "name", "root" }`, omitted for cache buckets), and an
+optional `lastModified` (omitted when the age is unknown).
 `groups` aggregates items by project and is derived from them, so group sizes
 never add to the item total. `scan.directoriesVisited` and `scan.entriesVisited`
 include both traversal and size measurement, so cache-bucket scans do not report

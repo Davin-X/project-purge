@@ -4,7 +4,8 @@ import XCTest
 
 final class ProjectPurgeCoreTests: XCTestCase {
     private func item(_ path: String, _ size: UInt64,
-                      category: PurgeCategory = .buildFolder) -> PurgeItem {
+                      category: PurgeCategory = .buildFolder,
+                      lastModified: Date? = nil) -> PurgeItem {
         PurgeItem(
             identity: FindingIdentity(canonicalPath: path),
             name: URL(fileURLWithPath: path).lastPathComponent,
@@ -13,7 +14,8 @@ final class ProjectPurgeCoreTests: XCTestCase {
             estimatedAllocatedBytes: size,
             fileCount: 1,
             evidence: "test",
-            detail: path
+            detail: path,
+            lastModified: lastModified
         )
     }
 
@@ -50,6 +52,19 @@ final class ProjectPurgeCoreTests: XCTestCase {
         let summary = ProjectPurgeScanner.scan(customRoots: [root])
         XCTAssertTrue(summary.items.isEmpty)
         XCTAssertEqual(summary.issues.first?.path, root.path)
+    }
+
+    func testAgeFilterIncludesOldAndExcludesNewAndUnknown() {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let old = item("/tmp/old", 1, lastModified: now.addingTimeInterval(-91 * 86_400))
+        let edge = item("/tmp/edge", 1, lastModified: now.addingTimeInterval(-90 * 86_400))
+        let new = item("/tmp/new", 1, lastModified: now.addingTimeInterval(-89 * 86_400))
+        let unknown = item("/tmp/unknown", 1)
+
+        XCTAssertTrue(old.isOlderThan(days: 90, now: now))
+        XCTAssertTrue(edge.isOlderThan(days: 90, now: now))
+        XCTAssertFalse(new.isOlderThan(days: 90, now: now))
+        XCTAssertFalse(unknown.isOlderThan(days: 90, now: now))
     }
 
     func testJSONReportHasSchemaScanItemsAndIssues() throws {

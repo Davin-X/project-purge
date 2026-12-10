@@ -95,6 +95,29 @@ private struct SettingsView: View {
     }
 }
 
+enum AgeFilter: String, CaseIterable, Identifiable {
+    case any = "Any age"
+    case month1 = "1 month"
+    case month3 = "3 months"
+    case month6 = "6 months"
+
+    var id: Self { self }
+
+    var days: Int? {
+        switch self {
+        case .any: nil
+        case .month1: 30
+        case .month3: 90
+        case .month6: 180
+        }
+    }
+
+    func matches(_ item: PurgeItem) -> Bool {
+        guard let days else { return true }
+        return item.isOlderThan(days: days)
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published var items: [PurgeItem] = []
@@ -104,6 +127,13 @@ final class AppModel: ObservableObject {
     @Published var search = ""
     /// Sidebar filter; nil shows all findings.
     @Published var category: PurgeCategory?
+    /// Age filter; unknown ages are hidden by every option except "Any age".
+    @Published var ageFilter: AgeFilter = .any {
+        didSet {
+            // Never keep a selection that the filter has hidden.
+            selectedIDs.formIntersection(Set(visibleItems.map(\.id)))
+        }
+    }
     @Published var selectedIDs = Set<FindingIdentity>()
     /// Findings the CLI may move; the rest are plan-only and cannot be selected.
     @Published var moveableIDs = Set<FindingIdentity>()
@@ -146,10 +176,10 @@ final class AppModel: ObservableObject {
 
     var estimatedSelectedSize: String { Self.size(estimatedSelectedBytes) }
 
-    /// Findings after the sidebar category and the search text.
+    /// Findings after the sidebar category, the search text, and the age filter.
     var visibleItems: [PurgeItem] {
         items.filter { item in
-            (category == nil || item.category == category) && (search.isEmpty ||
+            (category == nil || item.category == category) && ageFilter.matches(item) && (search.isEmpty ||
             item.name.localizedCaseInsensitiveContains(search) ||
             item.path.localizedCaseInsensitiveContains(search))
         }
@@ -433,13 +463,21 @@ private struct HeaderView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(model.category?.rawValue ?? "Developer storage")
                     .font(.title2.bold())
-                Text(model.category == nil && model.search.isEmpty
+                Text(model.category == nil && model.search.isEmpty && model.ageFilter == .any
                      ? model.lastAction
                      : "\(model.visibleItems.count) of \(model.items.count) items shown")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            Picker("Age", selection: $model.ageFilter) {
+                ForEach(AgeFilter.allCases) { filter in
+                    Text(filter.rawValue).tag(filter)
+                }
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+            .help("Show only findings older than the selected age")
             if model.isScanning {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
@@ -614,6 +652,11 @@ private struct ItemRow: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
+                if let age = item.ageDescription {
+                    Text(age)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Spacer()
@@ -667,7 +710,7 @@ private struct EmptyStateView: View {
             }
             Text(filtered ? "Nothing here" : "No findings")
                 .font(.title3.bold())
-            Text(filtered ? "No findings match this category or search."
+            Text(filtered ? "No findings match the current filters."
                           : "Project Purge did not find developer artifacts.")
                 .foregroundStyle(.secondary)
             // Build folders live in projects, which are only scanned once the user adds them.
