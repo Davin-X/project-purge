@@ -745,6 +745,14 @@ private struct WarningsView: View {
     }
 }
 
+private extension View {
+    /// The selected row already shows where you are, so skip the box around the whole list.
+    @ViewBuilder func noFocusRing() -> some View {
+        // shortcut: macOS 13 keeps the box, drop the check when the minimum is macOS 14.
+        if #available(macOS 14, *) { focusEffectDisabled() } else { self }
+    }
+}
+
 private struct SidebarView: View {
     @ObservedObject var model: AppModel
 
@@ -760,6 +768,7 @@ private struct SidebarView: View {
             .padding(10)
             // Custom rows lose the List's arrow keys; put them back.
             .focusable()
+            .noFocusRing()
             .onMoveCommand { direction in
                 let all: [PurgeCategory?] = [nil] + PurgeCategory.allCases.map { $0 }
                 guard let index = all.firstIndex(of: model.category) else { return }
@@ -775,7 +784,8 @@ private struct SidebarView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
         }
-        .navigationSplitViewColumnWidth(min: 190, ideal: 230, max: 360)
+        // macOS opens the sidebar at its maximum and ignores the ideal width, so the maximum is the default.
+        .navigationSplitViewColumnWidth(min: 190, ideal: 200, max: 200)
     }
 
     private func row(_ title: String, category: PurgeCategory?, number: Int) -> some View {
