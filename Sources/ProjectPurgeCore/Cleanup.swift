@@ -106,7 +106,9 @@ public enum CleanupEngine {
         if summary.scan.cancelled {
             issues.append(ScanIssue(path: "", message: "Scan was cancelled; plan is incomplete."))
         }
-        for limit in summary.scan.limitsHit {
+        // The depth limit only hides folders from discovery; a selection that was
+        // found is still measured in full, so it does not block.
+        for limit in summary.scan.limitsHit where !limit.hasPrefix(ProjectPurgeScanner.depthLimitPrefix) {
             issues.append(ScanIssue(path: "", message: "\(limit) Plan may be incomplete."))
         }
         // Only issues that touch a selection, or a root the user passed, block this plan.
@@ -319,15 +321,15 @@ public enum CleanupEngine {
         guard RootProviders.isMoveable(URL(fileURLWithPath: item.path)) else {
             return "This path is a toolchain or config home, plan-only in this build"
         }
-        // A folder named like an artifact can itself be a repository root. The
-        // scanner does not descend into artifacts, so item.project may be nil.
-        let path = canonicalPath(item.path)
-        if FileManager.default.fileExists(atPath: path + "/.git"),
-           !git.hasNoTrackedFiles(path, in: path) {
-            return "This path is a git repository with tracked files (or git could not check), plan-only"
-        }
-        if let project = item.project, !git.hasNoTrackedFiles(item.path, in: project.root) {
-            return "This path holds files tracked by git (or git could not check), plan-only"
+        // Check the folder and every parent, not just item.project: the folder can
+        // be a repository itself, or the scan root can sit inside one.
+        var directory = URL(fileURLWithPath: canonicalPath(item.path))
+        while directory.path != "/" {
+            if FileManager.default.fileExists(atPath: directory.path + "/.git"),
+               !git.hasNoTrackedFiles(item.path, in: directory.path) {
+                return "This path holds files tracked by git (or git could not check), plan-only"
+            }
+            directory.deleteLastPathComponent()
         }
         return nil
     }

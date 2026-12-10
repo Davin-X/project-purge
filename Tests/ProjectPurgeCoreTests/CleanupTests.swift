@@ -443,6 +443,37 @@ final class CleanupTests: XCTestCase {
         }
     }
 
+    func testTrackedFolderIsPlanOnlyWhenScanRootIsInsideRepo() throws {
+        try withTemporaryDirectory { root in
+            try git(["init", "-q"], in: root)
+            let sub = root.appendingPathComponent("packages/app")
+            let dist = sub.appendingPathComponent("dist")
+            let target = sub.appendingPathComponent("target")
+            try writeFile(dist.appendingPathComponent("index.js"))
+            try writeFile(target.appendingPathComponent("a.bin"))
+            try git(["add", "packages/app/dist/index.js"], in: root)
+
+            let summary = ProjectPurgeScanner.scan(customRoots: [sub])
+            XCTAssertEqual(summary.items.count, 2)
+            let moveable = CleanupEngine.moveableIDs(summary.items)
+            XCTAssertEqual(moveable, [summary.items.first { $0.name == "target" }!.id])
+        }
+    }
+
+    func testDepthLimitDoesNotBlockPlan() throws {
+        try withTemporaryDirectory { root in
+            let target = root.appendingPathComponent("target")
+            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(root.appendingPathComponent("a/b/file"))
+            let config = ScanConfiguration(roots: [root], rootsAreExplicit: true, maxDepth: 1)
+
+            XCTAssertFalse(ProjectPurgeScanner.scan(config).scan.limitsHit.isEmpty)
+            let plan = CleanupEngine.makePlan(selections: [target.path], configuration: config)
+            XCTAssertTrue(plan.issues.isEmpty, "\(plan.issues)")
+            XCTAssertEqual(plan.items.count, 1)
+        }
+    }
+
     func testUntrackedBuildFolderInRepoIsMoveable() throws {
         try withTemporaryDirectory { root in
             try git(["init", "-q"], in: root)

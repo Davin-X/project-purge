@@ -125,10 +125,11 @@ not accepted.
   aborts that item, leaves it in place, and is reported as a failure.
 - Moves use the macOS Trash only. There is no permanent-delete fallback. If the
   Trash move fails, the item is left in place and reported.
-- A duplicate/unknown selection, a nested selection, a cancelled or limited
-  scan, or a scan issue on a selection, inside it, above it, or on a `--root`
-  you passed blocks the whole clean before anything moves. Issues elsewhere in
-  the scanned roots (an unreadable folder in another cache) do not block it.
+- A duplicate/unknown selection, a nested selection, a cancelled scan, a scan
+  that hit the entry limit, or a scan issue on a selection, inside it, above it,
+  or on a `--root` you passed blocks the whole clean before anything moves.
+  Issues elsewhere in the scanned roots (an unreadable folder in another cache)
+  and the depth limit do not block it.
 - At the `yes` prompt, Ctrl-C exits immediately; nothing has moved yet.
 - `--archive` and `--restore` remain disabled.
 

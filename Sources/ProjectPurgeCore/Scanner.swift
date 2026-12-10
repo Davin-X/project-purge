@@ -153,6 +153,7 @@ public struct PurgeScanSummary: Sendable, Codable {
 
 public enum ProjectPurgeScanner {
     public static let schemaVersion = 1
+    static let depthLimitPrefix = "Skipped folders nested deeper than"
 
     private static let pruneNames: Set<String> = [
         ".git", ".venv", "venv", "vendor", "Library", "Applications"
@@ -348,7 +349,7 @@ public enum ProjectPurgeScanner {
                     let childDepth = entry.depth + 1
                     if childDepth > configuration.maxDepth {
                         if !depthLimitReported {
-                            limitsHit.append("Skipped folders nested deeper than \(configuration.maxDepth) levels.")
+                            limitsHit.append("\(Self.depthLimitPrefix) \(configuration.maxDepth) levels.")
                             depthLimitReported = true
                         }
                         continue
