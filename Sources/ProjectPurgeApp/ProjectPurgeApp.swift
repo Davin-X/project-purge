@@ -211,6 +211,11 @@ final class AppModel: ObservableObject {
     @Published var moveBlocks: [FindingIdentity: String] = [:]
     @Published var disk: (total: UInt64, free: UInt64)?
     @Published var isScanning = false
+    /// Live count and folder while scanning.
+    @Published var scanFound = 0
+    @Published var scanPath = ""
+    /// One per scan, so cancelling never affects a later scan or a move.
+    private var scanCancel = CancellationFlag()
     /// Folders scanned for build folders on top of the default cache roots.
     @Published var projectFolders: [String] = UserDefaults.standard.stringArray(forKey: "projectFolders") ?? [] {
         didSet { UserDefaults.standard.set(projectFolders, forKey: "projectFolders") }
@@ -237,6 +242,13 @@ final class AppModel: ObservableObject {
         projectFolders += new
         scan()
     }
+
+    /// Visible findings that can be moved: what "Select All" selects.
+    var selectableIDs: Set<FindingIdentity> {
+        Set(visibleItems.map(\.id)).intersection(moveableIDs)
+    }
+
+    func cancelScan() { scanCancel.cancel() }
 
     var selectedItems: [PurgeItem] {
         items.filter { selectedIDs.contains($0.id) }
@@ -418,12 +430,46 @@ final class AppModel: ObservableObject {
         return limit
     }
 
+    /// The owning tool's own command for a review-only finding. Never `rm`.
+    nonisolated static func reviewCommand(_ item: PurgeItem) -> String? {
+        // Folder names are untrusted input to a shell.
+        func quoted(_ path: String) -> String {
+            "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }
+        if item.category == .agentWorktree {
+            let paths = [item.project?.root ?? item.path, item.path]
+            guard !paths.joined().unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
+            // No --force: git refuses if the worktree has uncommitted changes.
+            return "git -C \(quoted(paths[0])) worktree remove \(quoted(paths[1]))"
+        }
+        switch item.evidence {
+        case "Simulator devices": return "xcrun simctl delete unavailable"
+        case "Docker data", "OrbStack data", "Colima data": return "docker system df"
+        case "Lima data": return "limactl list"
+        case "Rust toolchains": return "rustup toolchain list"
+        case "Dart and Flutter packages": return "dart pub cache clean"
+        default: return nil
+        }
+    }
+
     func scan() {
         guard !isScanning, !isCleaning else { return }
         isScanning = true
         detailID = nil
         showingIssues = false
-        let configuration = configuration()
+        scanFound = 0
+        scanPath = ""
+        let flag = CancellationFlag()
+        scanCancel = flag
+        let configuration = ScanConfiguration(
+            roots: configuration().roots, rootsAreExplicit: false,
+            progress: { [weak self] progress in
+                Task { @MainActor in
+                    self?.scanFound = progress.findings
+                    self?.scanPath = progress.currentPath
+                }
+            },
+            isCancelled: { flag.isCancelled })
         let folderPaths = projectFolders
         Task.detached { [weak self] in
             let summary = ProjectPurgeScanner.scan(configuration)
@@ -831,12 +877,18 @@ private struct HeaderView: View {
             if model.isScanning {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Scanning…").font(.callout.weight(.medium))
+                    Text("Scanning… \(model.scanFound) found")
+                        .font(.callout.weight(.medium))
+                        .monospacedDigit()
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
                 .background(Capsule().fill(Color.purgeAccent.opacity(0.12)))
-                .help("Scan in progress")
+                .help(model.scanPath.isEmpty ? "Scan in progress" : model.scanPath)
+                Button("Cancel") { model.cancelScan() }
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut(".", modifiers: .command)
+                    .help("Stop scanning (⌘.)")
             } else {
                 Button {
                     model.scan()
@@ -924,6 +976,13 @@ private struct FilterBarView: View {
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 1))
             .frame(maxWidth: 230)
+            let selectable = model.selectableIDs
+            let allSelected = !selectable.isEmpty && selectable.isSubset(of: model.selectedIDs)
+            Button(allSelected ? "Deselect All" : "Select All") {
+                model.selectedIDs = allSelected ? [] : selectable
+            }
+            .disabled(selectable.isEmpty || model.isScanning || model.isCleaning)
+            .help("Select every item shown that can be moved to the Trash")
             Spacer()
             Picker("Age", selection: $model.ageFilter) {
                 ForEach(AgeFilter.allCases) { filter in
@@ -1102,7 +1161,19 @@ private struct ItemRow: View {
                     Text(item.name).font(.headline)
                     Text(item.path).textSelection(.enabled)
                     if !item.evidence.isEmpty { Text(item.evidence) }
-                    if let block { Text(block).foregroundStyle(.secondary) }
+                    if let block {
+                        Text(block).foregroundStyle(.secondary)
+                        if let command = AppModel.reviewCommand(item) {
+                            Text("To handle it yourself, run this in Terminal:")
+                            Text(command)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                            Button("Copy Command") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(command, forType: .string)
+                            }
+                        }
+                    }
                     Button("Show in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
                     }

@@ -37,6 +37,28 @@ final class SelectionTests: XCTestCase {
         }
     }
 
+    func testSelectAllTakesOnlyShownMovableItems() {
+        func item(_ path: String, _ category: PurgeCategory) -> PurgeItem {
+            PurgeItem(identity: FindingIdentity(canonicalPath: path), name: path, path: path,
+                      category: category, estimatedAllocatedBytes: 1, detail: "")
+        }
+        let model = AppModel()
+        let shown = item("/p/a", .buildFolder), locked = item("/p/b", .buildFolder)
+        let hidden = item("/p/c", .packageCache)
+        model.items = [shown, locked, hidden]
+        model.moveableIDs = [shown.id, hidden.id]
+        model.category = .buildFolder
+        XCTAssertEqual(model.selectableIDs, [shown.id])
+    }
+
+    func testReviewCommandQuotesPaths() {
+        let worktree = PurgeItem(identity: FindingIdentity(canonicalPath: "/p/x"), name: "x",
+                                 path: "/p/it's; rm -rf ~", category: .agentWorktree,
+                                 estimatedAllocatedBytes: 1, detail: "")
+        XCTAssertEqual(AppModel.reviewCommand(worktree),
+                       "git -C '/p/it'\\''s; rm -rf ~' worktree remove '/p/it'\\''s; rm -rf ~'")
+    }
+
     /// A selected item that a filter hides could be trashed unnoticed.
     func testEveryFilterDeselectsHiddenItems() {
         let item = PurgeItem(identity: FindingIdentity(canonicalPath: "/p/node_modules"),
