@@ -11,16 +11,20 @@ public struct Measurement: Sendable {
     public let entriesVisited: Int
     public let limitHit: Bool
     public let cancelled: Bool
+    /// A git checkout sits in this folder or below it.
+    public let containsRepository: Bool
 
     public init(allocatedBytes: UInt64, fileCount: Int,
                 directoriesVisited: Int = 0, entriesVisited: Int = 0,
-                limitHit: Bool = false, cancelled: Bool = false) {
+                limitHit: Bool = false, cancelled: Bool = false,
+                containsRepository: Bool = false) {
         self.allocatedBytes = allocatedBytes
         self.fileCount = fileCount
         self.directoriesVisited = directoriesVisited
         self.entriesVisited = entriesVisited
         self.limitHit = limitHit
         self.cancelled = cancelled
+        self.containsRepository = containsRepository
     }
 
     public static let zero = Measurement(allocatedBytes: 0, fileCount: 0)
@@ -51,6 +55,7 @@ public enum MeasurementEngine {
         var files = 0
         var directories = 0
         var examined = 0
+        var containsRepository = false
 
         while let url = stack.popLast() {
             examined += 1
@@ -63,6 +68,11 @@ public enum MeasurementEngine {
                 return Measurement(allocatedBytes: allocated, fileCount: files,
                                    directoriesVisited: directories, entriesVisited: examined,
                                    cancelled: true)
+            }
+
+            // A directory, or the file that worktrees and submodules use.
+            if url.lastPathComponent.lowercased() == ".git", !isSwiftPMCheckout(url, in: root) {
+                containsRepository = true
             }
 
             var info = stat()
@@ -102,6 +112,14 @@ public enum MeasurementEngine {
         }
 
         return Measurement(allocatedBytes: allocated, fileCount: files,
-                           directoriesVisited: directories, entriesVisited: examined)
+                           directoriesVisited: directories, entriesVisited: examined,
+                           containsRepository: containsRepository)
+    }
+
+    /// SwiftPM clones dependencies into `checkouts/` and clones them again when needed.
+    // shortcut: edits made inside those clones are not detected, run `git status` in them if that matters.
+    private static func isSwiftPMCheckout(_ git: URL, in root: URL) -> Bool {
+        let holder = git.deletingLastPathComponent().deletingLastPathComponent()
+        return root.lastPathComponent == ".build" && holder.lastPathComponent == "checkouts"
     }
 }

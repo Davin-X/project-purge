@@ -38,7 +38,7 @@ Known limits:
 - Symlinks are never followed, in traversal or measurement. A root that is
   itself a symlink is reported as an issue; pass its target with `--root`.
 - Traversal stops at `--max-depth` (default 12) and `--max-entries`
-  (default 1,000,000). Hitting either is reported and exits `1`.
+  (default 5,000,000, counted across the whole scan). Hitting either is reported and exits `1`.
 - Age means the newest modification date of a regular file in the folder that
   holds a build-folder finding, ignoring build folders and `.git`. Package
   caches, unreadable folders, and runs that hit a limit have no age; they are
@@ -116,7 +116,8 @@ project-purge --version-shelf [--json]
 - `--root PATH` is repeatable and **exclusive**: when present, only those roots
   are scanned. Missing explicit roots are reported as issues.
 - Nested or duplicate roots are deduplicated: the outer root wins and the
-  skipped root is reported as an issue, so bytes are never counted twice.
+  skipped root is reported as an issue, so bytes are never counted twice. A
+  nested cache root that the outer scan would miss is kept and scanned on its own.
 - If no configured root exists, the scan reports an issue instead of returning a
   silent empty success.
 - A provider root (DerivedData, a package cache, simulator/device support, or
@@ -159,13 +160,16 @@ not accepted.
   those files). None of these count directly inside your home folder.
 - Old editor extensions are only the versions VS Code (including Insiders),
   Cursor or Windsurf listed in their own `.obsolete` file. Installed extensions
-  are never offered for moving.
+  are never offered for moving, and the list is read again just before a move.
+- A build folder with a git repository inside it is plan-only. SwiftPM's own
+  dependency clones in `.build` do not count.
 - A finding that is a git repository, or sits inside one, is plan-only if git
   tracks any file in it (for example a committed `dist/` in a GitHub Action, or
   committed `Pods/`). If git cannot be run or fails, the move is refused too.
 - Immediately before each move, Project Purge rechecks the canonical path,
   device, inode, creation date, file count, and estimated bytes. A mismatch
-  aborts that item, leaves it in place, and is reported as a failure.
+  aborts that item, leaves it in place, and is reported as a failure. The app
+  also refuses a folder that was replaced after you confirmed it.
 - Moves use the macOS Trash only. There is no permanent-delete fallback. If the
   Trash move fails, the item is left in place and reported.
 - A duplicate/unknown selection, a nested selection, a cancelled scan, a scan
