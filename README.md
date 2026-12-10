@@ -69,6 +69,14 @@ open ".build/app/Project Purge.app"   # or drag it into /Applications
 The bundle is ad-hoc signed for your own Mac and built for its architecture
 only. It is not notarized, so it is not meant to be copied to other Macs yet.
 
+To update later, quit the app and run this. It pulls the latest code, rebuilds
+and opens the app. If you dragged a copy into `/Applications`, drag the new one
+over it.
+
+```sh
+./scripts/update-app.sh
+```
+
 ## Build and run from source
 
 ```sh
