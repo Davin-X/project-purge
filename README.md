@@ -338,12 +338,12 @@ Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## 🧰 More Mac apps by me
 
-| App | What it does |
-|---|---|
-| [**VistoGallery**](https://davin-x.github.io/visto-gallery/) | Photo viewer, RAW editor and duplicate cleaner, with no cloud lock-in |
-| [**DockMission**](https://davin-x.github.io/dockmission/) | Window switcher where every window keeps its seat |
-| [**MergeFolders**](https://davin-x.github.io/mergefolders/) | Merge folders from Finder or Terminal without overwriting files |
-| [**Nymbra**](https://github.com/Davin-X/nymbra) | A native terminal emulator written from scratch |
+| | App | What it does |
+|:-:|---|---|
+| <a href="https://davin-x.github.io/visto-gallery/"><img src="assets/apps/visto-gallery.png" width="40" alt=""></a> | [**VistoGallery**](https://davin-x.github.io/visto-gallery/) | Photo viewer, RAW editor and duplicate cleaner, with no cloud lock-in |
+| <a href="https://davin-x.github.io/dockmission/"><img src="assets/apps/dockmission.png" width="40" alt=""></a> | [**DockMission**](https://davin-x.github.io/dockmission/) | Window switcher where every window keeps its seat |
+| <a href="https://davin-x.github.io/mergefolders/"><img src="assets/apps/mergefolders.png" width="40" alt=""></a> | [**MergeFolders**](https://davin-x.github.io/mergefolders/) | Merge folders from Finder or Terminal without overwriting files |
+| <a href="https://github.com/Davin-X/nymbra"><img src="assets/apps/nymbra.png" width="40" alt=""></a> | [**Nymbra**](https://github.com/Davin-X/nymbra) | A native terminal emulator written from scratch |
 
 All of them: [davin-x.github.io](https://davin-x.github.io/)
 
