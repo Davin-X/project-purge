@@ -435,6 +435,25 @@ final class CleanupTests: XCTestCase {
         }
     }
 
+    func testMoveableIDsBatchGitCheck() throws {
+        try withTemporaryDirectory { root in
+            try git(["init", "-q"], in: root)
+            let tracked = root.appendingPathComponent("dist")
+            let untracked = root.appendingPathComponent("target")
+            try writeFile(tracked.appendingPathComponent("index.js"))
+            try writeFile(untracked.appendingPathComponent("a.bin"))
+            try git(["add", "dist/index.js"], in: root)
+
+            let summary = ProjectPurgeScanner.scan(customRoots: [root])
+            XCTAssertEqual(summary.items.count, 2)
+            let moveable = CleanupEngine.moveableIDs(summary.items)
+
+            XCTAssertEqual(moveable.count, 1)
+            XCTAssertTrue(moveable.contains(summary.items.first { $0.name == "target" }!.id))
+            XCTAssertFalse(moveable.contains(summary.items.first { $0.name == "dist" }!.id))
+        }
+    }
+
     func testUnrelatedScanIssueDoesNotBlockPlan() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("target")

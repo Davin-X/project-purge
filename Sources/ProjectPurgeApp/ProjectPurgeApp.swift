@@ -183,7 +183,6 @@ final class AppModel: ObservableObject {
             await MainActor.run {
                 guard let self else { return }
                 self.isCleaning = false
-                self.selectedIDs.removeAll()
                 self.cleanupReport = report
                 self.scan()
             }
@@ -204,22 +203,27 @@ final class AppModel: ObservableObject {
     }
 
     func scan() {
-        guard !isScanning else { return }
+        guard !isScanning, !isCleaning else { return }
         isScanning = true
         let configuration = configuration()
+        let folderPaths = projectFolders
         Task.detached { [weak self] in
             let summary = ProjectPurgeScanner.scan(configuration)
-            let moveable = Set(summary.items.filter(CleanupEngine.isMoveable).map(\.id))
+            let moveable = CleanupEngine.moveableIDs(summary.items)
+            let missing = folderPaths
+                .filter { !FileManager.default.fileExists(atPath: $0) }
+                .map { ScanIssue(path: $0, message: "Project folder does not exist.") }
+            let issues = summary.issues + missing
             await MainActor.run {
                 self?.moveableIDs = moveable
                 self?.items = summary.items
-                self?.issues = summary.issues
+                self?.issues = issues
                 self?.limitsHit = summary.scan.limitsHit
                 self?.wasCancelled = summary.scan.cancelled
                 // Keep only selections whose finding identity survived the rescan.
                 self?.selectedIDs.formIntersection(moveable)
                 self?.isScanning = false
-                let issueNote = summary.issues.isEmpty ? "" : " — \(summary.issues.count) scan issue(s)"
+                let issueNote = issues.isEmpty ? "" : " — \(issues.count) scan issue(s)"
                 self?.lastAction = summary.items.isEmpty
                     ? "No developer artifacts found\(issueNote)"
                     : "\(summary.items.count) items found\(issueNote)"
@@ -325,6 +329,8 @@ private struct SidebarView: View {
             Section("Categories") {
                 row("All findings", count: model.items.count, icon: "square.stack")
                     .tag("all")
+                // Show every category so the sidebar spells out what the app covers;
+                // empty ones show "—".
                 ForEach(PurgeCategory.allCases, id: \.self) { category in
                     row(category.rawValue,
                         count: model.items.filter { $0.category == category }.count,
@@ -385,7 +391,7 @@ private struct HeaderView: View {
                 Label(model.isScanning ? "Scanning…" : "Scan Again", systemImage: "arrow.clockwise")
             }
             .buttonStyle(.bordered)
-            .disabled(model.isScanning)
+            .disabled(model.isScanning || model.isCleaning)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 18)
@@ -398,7 +404,7 @@ private struct StatusStripView: View {
     var body: some View {
         HStack {
             let visible = model.visibleItems
-            SummaryPill(title: "Found", value: visible.count.description)
+            SummaryPill(title: "Shown", value: visible.count.description)
             SummaryPill(title: "Total (est.)",
                         value: AppModel.size(visible.reduce(0) { $0 + $1.estimatedAllocatedBytes }))
             SummaryPill(title: "Selected (est.)", value: model.estimatedSelectedSize)
