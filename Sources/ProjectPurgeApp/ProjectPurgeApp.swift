@@ -389,14 +389,28 @@ private struct HeaderView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button {
-                model.scan()
-            } label: {
-                Label(model.isScanning ? "Scanning…" : "Scan Again", systemImage: "arrow.clockwise")
+            if model.isScanning {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Scanning…").font(.callout.weight(.medium))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                .overlay(
+                    Capsule().stroke(Color.accentColor.opacity(0.35), lineWidth: 1)
+                )
+                .help("Scan in progress")
+            } else {
+                Button {
+                    model.scan()
+                } label: {
+                    Label("Scan Again", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(model.isCleaning)
+                .help("Scan again (⌘R)")
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(model.isScanning || model.isCleaning)
-            .help("Scan again (⌘R)")
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 18)
