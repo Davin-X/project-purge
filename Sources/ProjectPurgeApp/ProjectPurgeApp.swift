@@ -122,7 +122,7 @@ private struct SettingsView: View {
                 }
                 ForEach(model.projectFolders, id: \.self) { folder in
                     HStack {
-                        Image(systemName: "folder.fill").foregroundStyle(Color.accentColor)
+                        Image(systemName: "folder.fill").foregroundStyle(Color.purgeAccent)
                             .accessibilityHidden(true)
                         Text((folder as NSString).abbreviatingWithTildeInPath)
                             .lineLimit(1)
@@ -167,6 +167,7 @@ private struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .tint(.purgeAccent)
         .frame(width: 500, height: 500)
         .onChange(of: appearance) { applyAppearance($0) }
     }
@@ -213,7 +214,6 @@ final class AppModel: ObservableObject {
     @Published var moveBlocks: [FindingIdentity: String] = [:]
     @Published var disk: (total: UInt64, free: UInt64)?
     @Published var isScanning = false
-    @Published var lastAction = ""
     /// Folders scanned for build folders on top of the default cache roots.
     @Published var projectFolders: [String] = UserDefaults.standard.stringArray(forKey: "projectFolders") ?? [] {
         didSet { UserDefaults.standard.set(projectFolders, forKey: "projectFolders") }
@@ -243,6 +243,11 @@ final class AppModel: ObservableObject {
 
     var selectedItems: [PurgeItem] {
         items.filter { selectedIDs.contains($0.id) }
+    }
+
+    /// Selected bytes that would free space on the home disk. Other disks have their own Trash.
+    var estimatedHomeDiskSelectedBytes: UInt64 {
+        selectedItems.filter { homeDiskIDs.contains($0.id) }.reduce(0) { $0 + $1.estimatedAllocatedBytes }
     }
 
     var estimatedSelectedBytes: UInt64 {
@@ -299,6 +304,15 @@ final class AppModel: ObservableObject {
         return (UInt64(total), UInt64(free))
     }
 
+    nonisolated static func isOnHomeDisk(_ path: String) -> Bool {
+        func volume(_ url: URL) -> NSObject? {
+            (try? url.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
+        }
+        guard let home = volume(FileManager.default.homeDirectoryForCurrentUser),
+              let other = volume(URL(fileURLWithPath: path)) else { return false }
+        return home.isEqual(other)
+    }
+
     /// Bytes per category, largest first.
     static func byCategory(_ items: [PurgeItem]) -> [(category: PurgeCategory, bytes: UInt64)] {
         Dictionary(grouping: items, by: \.category)
@@ -314,6 +328,10 @@ final class AppModel: ObservableObject {
     }
 
     @Published var isCleaning = false
+    @Published var detailID: FindingIdentity?
+    @Published var showingIssues = false
+    /// Findings on the same disk as the home folder, the one the ring shows.
+    @Published var homeDiskIDs: Set<FindingIdentity> = []
     @Published var confirmingTrash = false
     /// Shown in an alert after a move; nil hides it.
     @Published var cleanupReport: String?
@@ -356,6 +374,8 @@ final class AppModel: ObservableObject {
     func scan() {
         guard !isScanning, !isCleaning else { return }
         isScanning = true
+        detailID = nil
+        showingIssues = false
         let configuration = configuration()
         let folderPaths = projectFolders
         Task.detached { [weak self] in
@@ -366,7 +386,9 @@ final class AppModel: ObservableObject {
                 .filter { !FileManager.default.fileExists(atPath: $0) }
                 .map { ScanIssue(path: $0, message: "Project folder does not exist.") }
             let issues = summary.issues + missing
+            let homeDisk = Set(summary.items.filter { Self.isOnHomeDisk($0.path) }.map(\.id))
             await MainActor.run {
+                self?.homeDiskIDs = homeDisk
                 self?.moveableIDs = moveable
                 self?.moveBlocks = blocks
                 self?.disk = Self.diskSpace()
@@ -378,10 +400,6 @@ final class AppModel: ObservableObject {
                 self?.selectedIDs.formIntersection(moveable)
                 self?.deselectHidden()
                 self?.isScanning = false
-                let issueNote = issues.isEmpty ? "" : " — \(issues.count) scan issue(s)"
-                self?.lastAction = summary.items.isEmpty
-                    ? "No developer artifacts found\(issueNote)"
-                    : "\(summary.items.count) items found\(issueNote)"
             }
         }
     }
@@ -396,6 +414,58 @@ struct ItemGroup: Identifiable {
     let totalBytes: UInt64
 }
 
+private extension NSColor {
+    static func hex(_ value: Int) -> NSColor {
+        NSColor(srgbRed: CGFloat(value >> 16 & 0xFF) / 255, green: CGFloat(value >> 8 & 0xFF) / 255,
+                blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+    }
+
+    static func themed(light: Int, dark: Int) -> NSColor {
+        NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? hex(dark) : hex(light) }
+    }
+}
+
+extension Color {
+    init(hex: Int) { self.init(nsColor: .hex(hex)) }
+
+    static let purgeAccent = Color(nsColor: .themed(light: 0x0B7A6B, dark: 0x3DDBC4))
+    /// Text on an accent fill.
+    static let purgeOnAccent = Color(nsColor: .themed(light: 0xFFFFFF, dark: 0x04201C))
+    static let purgeBackground = Color(nsColor: .themed(light: 0xF4F7F6, dark: 0x111615))
+    static let purgeSurface = Color(nsColor: .themed(light: 0xFFFFFF, dark: 0x1A2120))
+}
+
+private extension View {
+    func card() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return background(Color.purgeSurface)
+            .clipShape(shape)
+            .overlay(shape.stroke(Color.primary.opacity(0.09), lineWidth: 1))
+    }
+}
+
+/// The system's prominent style draws white text, which is unreadable on the light teal of dark mode.
+private struct AccentButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        AccentLabel(configuration: configuration)
+    }
+
+    private struct AccentLabel: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Color.purgeOnAccent)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 9)
+                .background(Color.purgeAccent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .opacity(!isEnabled ? 0.45 : configuration.isPressed ? 0.8 : 1)
+        }
+    }
+}
+
 private struct MainView: View {
     @ObservedObject var model: AppModel
 
@@ -405,14 +475,13 @@ private struct MainView: View {
         } detail: {
             VStack(alignment: .leading, spacing: 0) {
                 HeaderView(model: model)
-                StorageBarView(model: model)
-                WarningsView(model: model)
                 FilterBarView(model: model)
                 ItemListView(items: model.visibleItems, model: model)
                 ActionBarView(model: model)
             }
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background(Color.purgeBackground)
         }
+        .tint(.purgeAccent)
         .navigationTitle("Project Purge")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -475,31 +544,51 @@ private struct TrashConfirmationView: View {
     }
 }
 
+/// One chip in the header; the full messages, with their long paths, open on click.
 private struct WarningsView: View {
     @ObservedObject var model: AppModel
 
+    private var title: String {
+        if model.wasCancelled { return "Scan cancelled, results are partial" }
+        let count = model.issues.count + model.limitsHit.count
+        return count == 1 ? "1 scan note" : "\(count) scan notes"
+    }
+
     var body: some View {
         if !model.issues.isEmpty || !model.limitsHit.isEmpty || model.wasCancelled {
-            VStack(alignment: .leading, spacing: 3) {
-                if model.wasCancelled {
-                    Label("Scan cancelled; results are partial.", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.primary)
+            Button { model.showingIssues = true } label: {
+                Label {
+                    Text(title)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.orange)
                 }
-                ForEach(model.limitsHit, id: \.self) { limit in
-                    Label(limit, systemImage: "info.circle")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(model.issues, id: \.self) { issue in
-                    Label("\(issue.path): \(issue.message)", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.primary)
-                }
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.orange.opacity(0.15)))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 8)
+            .buttonStyle(.plain)
+            .help("Show what the scan could not read")
+            .popover(isPresented: $model.showingIssues) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if model.wasCancelled {
+                            Text("Scan cancelled; results are partial.")
+                        }
+                        ForEach(model.limitsHit, id: \.self) { limit in
+                            Label(limit, systemImage: "info.circle")
+                        }
+                        ForEach(model.issues, id: \.self) { issue in
+                            Label("\(issue.path): \(issue.message)", systemImage: "exclamationmark.triangle.fill")
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                }
+                .frame(width: 420, height: 180)
+            }
         }
     }
 }
@@ -507,160 +596,182 @@ private struct WarningsView: View {
 private struct SidebarView: View {
     @ObservedObject var model: AppModel
 
-    /// List selection needs a non-nil tag for "All findings"; map it to category == nil.
-    private var selection: Binding<String?> {
-        Binding(
-            get: { model.category?.rawValue ?? "all" },
-            set: { model.category = $0.flatMap(PurgeCategory.init(rawValue:)) }
-        )
-    }
-
     var body: some View {
-        List(selection: selection) {
-            row("All findings", count: model.items.count, icon: "square.stack",
-                color: .accentColor, isSelected: model.category == nil)
-                .tag("all")
-            // Show every category so the sidebar spells out what the app covers.
-            ForEach(PurgeCategory.allCases, id: \.self) { category in
-                row(category.rawValue,
-                    count: model.items.filter { $0.category == category }.count,
-                    icon: category.icon,
-                    color: category.color,
-                    isSelected: model.category == category)
-                    .tag(category.rawValue)
-            }
-        }
-        .listStyle(.sidebar)
-        // Breathing room under the top bar.
-        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 10) }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(alignment: .leading, spacing: 20) {
-                if let disk = model.disk {
-                    DiskRingView(total: disk.total, free: disk.free,
-                                 parts: AppModel.byCategory(model.items))
+        ScrollView {
+            VStack(spacing: 2) {
+                row("All findings", category: nil, number: 1)
+                // Show every category so the sidebar spells out what the app covers.
+                ForEach(Array(PurgeCategory.allCases.enumerated()), id: \.element) { index, category in
+                    row(category.rawValue, category: category, number: index + 2)
                 }
-                Label("Nothing leaves this Mac", systemImage: "lock.shield")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(10)
+            // Custom rows lose the List's arrow keys; put them back.
+            .focusable()
+            .onMoveCommand { direction in
+                let all: [PurgeCategory?] = [nil] + PurgeCategory.allCases.map { $0 }
+                guard let index = all.firstIndex(of: model.category) else { return }
+                if direction == .up && index > 0 { model.category = all[index - 1] }
+                if direction == .down && index < all.count - 1 { model.category = all[index + 1] }
+            }
         }
-        .navigationSplitViewColumnWidth(min: 190, ideal: 240, max: 600)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Label("Nothing leaves this Mac", systemImage: "lock.shield")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+        }
+        .navigationSplitViewColumnWidth(min: 190, ideal: 230, max: 360)
     }
 
-    private func row(_ title: String, count: Int, icon: String,
-                     color: Color, isSelected: Bool) -> some View {
-        Label {
-            Text(title).foregroundStyle(count == 0 ? .secondary : .primary)
-        } icon: {
-            Image(systemName: icon)
-                .symbolVariant(isSelected ? .fill : .none)
-                // A tinted glyph is hard to read on the selection highlight.
-                .foregroundStyle(isSelected ? .primary : count == 0 ? .secondary : color)
-                // Symbols differ in width; a fixed column keeps the names aligned.
-                .frame(width: 22)
+    private func row(_ title: String, category: PurgeCategory?, number: Int) -> some View {
+        let isSelected = model.category == category
+        let count = category.map { wanted in model.items.filter { $0.category == wanted }.count }
+            ?? model.items.count
+        return Button { model.category = category } label: {
+            HStack(spacing: 9) {
+                Image(systemName: category?.icon ?? "square.stack.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(category == nil ? Color.purgeOnAccent : Color.white)
+                    .frame(width: 22, height: 22)
+                    .background(category?.color ?? Color.purgeAccent,
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .opacity(count == 0 ? 0.4 : 1)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(count == 0 && !isSelected ? Color.secondary : Color.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 34)
+            .background(isSelected ? Color.purgeAccent.opacity(0.15) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
         }
-        .font(.system(size: 14))
-        .padding(.vertical, 4)
-        .badge(count)
+        .buttonStyle(.plain)
+        .keyboardShortcut(number > 9 ? nil
+            : KeyboardShortcut(KeyEquivalent(Character("\(number)")), modifiers: .command))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-/// How full the disk is, and which categories take the space.
-private struct DiskRingView: View {
+/// The disk, with the selected findings lit up as the part that would come free.
+private struct ReclaimRing: View {
     let total: UInt64
     let free: UInt64
-    let parts: [(category: PurgeCategory, bytes: UInt64)]
-
-    private struct Slice: Identifiable {
-        let id: String
-        let bytes: UInt64
-        let color: Color
-    }
-
-    private var slices: [Slice] {
-        var left = total - free
-        var result = parts.map { part -> Slice in
-            let bytes = min(part.bytes, left)  // findings are estimates; never exceed what is used
-            left -= bytes
-            return Slice(id: part.category.rawValue, bytes: bytes, color: part.category.color)
-        }
-        result.append(Slice(id: "Other files", bytes: left, color: .secondary.opacity(0.6)))
-        result.append(Slice(id: "Free", bytes: free, color: .secondary.opacity(0.18)))
-        return result
-    }
+    let selected: UInt64
 
     var body: some View {
-        let slices = self.slices
-        VStack(spacing: 12) {
-            ZStack {
-                ForEach(Array(slices.enumerated()), id: \.element.id) { index, slice in
-                    let start = Double(slices[..<index].reduce(0) { $0 + $1.bytes }) / Double(total)
-                    Circle()
-                        .trim(from: start, to: start + Double(slice.bytes) / Double(total))
-                        .stroke(slice.color, lineWidth: 14)
-                        .rotationEffect(.degrees(-90))  // start at the top
-                }
-                VStack(spacing: 0) {
-                    Text(AppModel.size(free))
-                        .font(.system(.title3, design: .rounded).weight(.bold))
-                    Text("free").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: 116, height: 116)
-            .accessibilityHidden(true)  // the legend says the same in text
-            VStack(spacing: 5) {
-                ForEach(slices) { slice in
-                    HStack(spacing: 6) {
-                        Circle().fill(slice.color).frame(width: 8, height: 8)
-                        Text(slice.id).foregroundStyle(.secondary)
-                        Spacer()
-                        Text(AppModel.size(slice.bytes)).monospacedDigit()
-                    }
+        let used = total - min(free, total)
+        let freed = min(selected, used)  // findings are estimates; never exceed what is used
+        let usedEnd = Double(used) / Double(max(total, 1))
+        let freedStart = Double(used - freed) / Double(max(total, 1))
+        ZStack {
+            Circle().stroke(Color.primary.opacity(0.07), lineWidth: 11)
+            Circle()
+                .trim(from: 0, to: freedStart)
+                .stroke(Color.primary.opacity(0.28), style: StrokeStyle(lineWidth: 11, lineCap: .butt))
+                .rotationEffect(.degrees(-90))
+            Circle()
+                .trim(from: freedStart, to: usedEnd)
+                .stroke(Color.purgeAccent, style: StrokeStyle(lineWidth: 11, lineCap: .butt))
+                .rotationEffect(.degrees(-90))
+            VStack(spacing: 0) {
+                Text(AppModel.size(free + freed))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.7)
                     .lineLimit(1)
-                    .accessibilityElement(children: .combine)
-                }
+                // Space comes back only after the Trash is emptied.
+                Text(freed > 0 ? "once emptied" : "free")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
-            .font(.caption)
+            .padding(.horizontal, 9)
         }
-        .frame(maxWidth: .infinity)
+        .frame(width: 96, height: 96)
+        .padding(5)
+        .animation(.spring(response: 0.45, dampingFraction: 0.8), value: selected)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(freed > 0
+            ? "About \(AppModel.size(free + freed)) free after moving the selection and emptying the Trash"
+            : "\(AppModel.size(free)) free on this disk")
     }
 }
 
 private struct HeaderView: View {
     @ObservedObject var model: AppModel
 
+    private var subtitle: String {
+        let visible = model.visibleItems
+        let isFiltered = model.category != nil || !model.search.isEmpty || model.ageFilter != .any
+        let countPart: String
+        if isFiltered {
+            countPart = "\(visible.count) of \(model.items.count) items shown"
+        } else if model.items.isEmpty {
+            countPart = model.isScanning ? "Scanning…" : "No developer artifacts found"
+        } else {
+            countPart = model.items.count == 1 ? "1 item" : "\(model.items.count) items"
+        }
+        let folderPart = model.projectFolders.isEmpty
+            ? "Default cache locations"
+            : "\(model.projectFolders.count) project folder\(model.projectFolders.count == 1 ? "" : "s")"
+        return "\(countPart) · \(folderPart)"
+    }
+
     var body: some View {
         let visible = model.visibleItems
         let total = visible.reduce(0) { $0 + $1.estimatedAllocatedBytes }
         let movable = visible.filter { model.moveableIDs.contains($0.id) }.reduce(0) { $0 + $1.estimatedAllocatedBytes }
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 16) {
+        HStack(alignment: .center, spacing: 18) {
+            if let disk = model.disk {
+                ReclaimRing(total: disk.total, free: disk.free, selected: model.estimatedHomeDiskSelectedBytes)
+            }
+            VStack(alignment: .leading, spacing: 4) {
                 if total > 0 {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(AppModel.size(movable))
-                            .font(.system(.title, design: .rounded).weight(.bold))
-                        Text("of \(AppModel.size(total)) can be moved (estimated)")
-                            .font(.callout)
+                            .font(.system(size: 44, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.purgeAccent)
+                        Text("reclaimable (est.)")
+                            .font(.title3)
                             .foregroundStyle(.secondary)
                     }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .help("Estimated size of the findings that can be moved to the Trash")
                 } else {
                     Text(model.category?.rawValue ?? "Developer storage")
                         .font(.title2.bold())
                 }
-                Text(model.category == nil && model.search.isEmpty && model.ageFilter == .any
-                     ? model.lastAction
-                     : "\(visible.count) of \(model.items.count) items shown")
-                    .font(.caption)
+                Text(subtitle)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
+                WarningsView(model: model)
             }
             Spacer()
-            Button { model.addProjectFolders() } label: {
-                Label("Add Folder…", systemImage: "folder.badge.plus")
+            let addFolderButton = Button { model.addProjectFolders() } label: {
+                Label("Add Project Folder…", systemImage: "folder.badge.plus")
             }
             .help("Add a project folder to scan (⌘O)")
+            if model.projectFolders.isEmpty {
+                addFolderButton
+                    .buttonStyle(AccentButtonStyle())
+            } else {
+                addFolderButton
+                    .buttonStyle(.bordered)
+            }
             if model.isScanning {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
@@ -668,10 +779,7 @@ private struct HeaderView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
-                .background(Capsule().fill(Color.accentColor.opacity(0.12)))
-                .overlay(
-                    Capsule().stroke(Color.accentColor.opacity(0.35), lineWidth: 1)
-                )
+                .background(Capsule().fill(Color.purgeAccent.opacity(0.12)))
                 .help("Scan in progress")
             } else {
                 Button {
@@ -679,13 +787,18 @@ private struct HeaderView: View {
                 } label: {
                     Label("Scan Again", systemImage: "arrow.clockwise")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
                 .disabled(model.isCleaning)
                 .help("Scan again (⌘R)")
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 10)
+            StorageBarView(model: model)
+        }
+        .padding(18)
+        .card()
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 14)
     }
 }
 
@@ -708,7 +821,7 @@ private struct StorageBarView: View {
                         }
                     }
                 }
-                .frame(height: 6)
+                .frame(height: 10)
                 .clipShape(Capsule())
                 .accessibilityHidden(true)  // the legend says the same in text
                 HStack(spacing: 16) {
@@ -724,8 +837,6 @@ private struct StorageBarView: View {
                 .font(.caption)
                 .lineLimit(1)
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 10)
         }
     }
 }
@@ -753,7 +864,7 @@ private struct FilterBarView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(Color(nsColor: .controlBackgroundColor))
+            .background(Color.purgeSurface)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 1))
             .frame(maxWidth: 230)
@@ -767,8 +878,8 @@ private struct FilterBarView: View {
             .fixedSize()
             .help("Show only findings older than the selected age")
         }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 10)
     }
 }
 
@@ -787,7 +898,7 @@ private struct ItemListView: View {
                         .padding(.top, 90)
                 } else {
                     ForEach(model.visibleGroups) { group in
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 8) {
                                 Image(systemName: group.icon)
                                     .foregroundStyle(.secondary)
@@ -808,14 +919,20 @@ private struct ItemListView: View {
                                     .monospacedDigit()
                             }
                             .padding(.horizontal, 4)
-                            ForEach(group.items) { item in
-                                ItemRow(model: model, item: item)
+                            VStack(spacing: 0) {
+                                ForEach(group.items) { item in
+                                    ItemRow(model: model, item: item, largestBytes: items.map(\.estimatedAllocatedBytes).max() ?? 0)
+                                    if item.id != group.items.last?.id {
+                                        Divider().padding(.leading, 80)
+                                    }
+                                }
                             }
+                            .card()
                         }
                     }
                 }
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 20)
             .padding(.bottom, 20)
         }
     }
@@ -824,6 +941,7 @@ private struct ItemListView: View {
 private struct ItemRow: View {
     @ObservedObject var model: AppModel
     let item: PurgeItem
+    let largestBytes: UInt64
 
     private var isSelected: Bool { model.selectedIDs.contains(item.id) }
 
@@ -844,8 +962,12 @@ private struct ItemRow: View {
             .help(block ?? "Select to move to the Trash")
 
             Image(systemName: item.category.icon)
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(item.category.color)
-                .frame(width: 22)
+                .frame(width: 30, height: 30)
+                .background(item.category.color.opacity(0.18),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -859,11 +981,12 @@ private struct ItemRow: View {
                             .lineLimit(1)
                     }
                     if let block {
-                        Text("Review only")
+                        Label("Review only", systemImage: "lock")
                             .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
-                            .background(Capsule().fill(Color.secondary.opacity(0.18)))
+                            .overlay(Capsule().stroke(Color.secondary.opacity(0.4), lineWidth: 1))
                             .help(block)
                             .accessibilityLabel("Review only. \(block)")
                     }
@@ -885,10 +1008,18 @@ private struct ItemRow: View {
                     .lineLimit(1)
             }
 
-            Text(item.size)
-                .font(.callout.weight(.semibold))
-                .monospacedDigit()
-                .frame(width: 80, alignment: .trailing)
+            // The bar compares this item with the largest one shown.
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(item.size)
+                    .font(.system(size: 14, weight: .semibold))
+                    .monospacedDigit()
+                Capsule()
+                    .fill(item.category.color)
+                    .frame(width: max(3, 60 * CGFloat(item.estimatedAllocatedBytes) / CGFloat(max(largestBytes, 1))),
+                           height: 3)
+                    .accessibilityHidden(true)
+            }
+            .frame(width: 80, alignment: .trailing)
 
             Button {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
@@ -896,14 +1027,41 @@ private struct ItemRow: View {
                 Image(systemName: "folder")
             }
             .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Show \(item.name) in Finder")
             .help("Show in Finder")
-            .accessibilityLabel("Show in Finder")
+
+            Button { model.detailID = item.id } label: {
+                Image(systemName: "info.circle")
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Details for \(item.name)")
+            .help("Show item details")
+            .popover(isPresented: Binding(
+                get: { model.detailID == item.id },
+                set: { if !$0 && model.detailID == item.id { model.detailID = nil } }
+            )) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(item.name).font(.headline)
+                    Text(item.path).textSelection(.enabled)
+                    if !item.evidence.isEmpty { Text(item.evidence) }
+                    if let block { Text(block).foregroundStyle(.secondary) }
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
+                    }
+                }
+                .padding(16)
+                .frame(width: 320, alignment: .leading)
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(isSelected ? Color.accentColor.opacity(0.18) : Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 1))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(minHeight: 52)
+        .background(isSelected ? Color.purgeAccent.opacity(0.12) : Color.clear)
+        .overlay(alignment: .leading) {
+            if isSelected { Color.purgeAccent.frame(width: 3) }
+        }
     }
 }
 
@@ -915,7 +1073,7 @@ private struct EmptyStateView: View {
         VStack(spacing: 12) {
             Image(systemName: filtered ? "line.3.horizontal.decrease.circle" : "checkmark.circle")
                 .font(.system(size: 44))
-                .foregroundStyle(filtered ? Color.secondary : Color.green)
+                .foregroundStyle(filtered ? Color.secondary : Color.purgeAccent)
                 .accessibilityHidden(true)
             Text(filtered ? "No matches" : "No findings")
                 .font(.title3.bold())
@@ -941,32 +1099,37 @@ private struct ActionBarView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
+        let count = model.selectedIDs.count
         HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.selectedIDs.count == 1 ? "1 item selected, estimated" : "\(model.selectedIDs.count) items selected, estimated")
-                    .font(.caption)
+            if count == 0 {
+                Label("Select items to reclaim space", systemImage: "checkmark.square")
                     .foregroundStyle(.secondary)
-                Text(model.estimatedSelectedSize)
-                    .font(.title3.weight(.semibold))
-                    .monospacedDigit()
+            } else {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.estimatedSelectedSize)
+                        .font(.title2.weight(.bold))
+                        .monospacedDigit()
+                    Text(count == 1 ? "1 item selected, estimated" : "\(count) items selected, estimated")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             Spacer()
             if model.isCleaning {
                 ProgressView().controlSize(.small)
                 Text("Moving to Trash…").font(.caption).foregroundStyle(.secondary)
             }
-            Button("Move to Trash…", role: .destructive) { model.confirmingTrash = true }
-                .disabled(model.selectedIDs.isEmpty || model.isCleaning || model.isScanning)
+            if count > 0 {
+                Button("Move \(model.estimatedSelectedSize) to Trash…") { model.confirmingTrash = true }
+                    .buttonStyle(AccentButtonStyle())
+                    .disabled(model.isCleaning || model.isScanning)
+            }
         }
-        .padding(.horizontal, 24)
+        .frame(minHeight: 40)
+        .padding(.horizontal, 20)
         .padding(.vertical, 12)
-        .background(.ultraThinMaterial)
-        .overlay(
-            Rectangle()
-                .fill(Color(nsColor: .separatorColor).opacity(0.6))
-                .frame(height: 1),
-            alignment: .top
-        )
+        .background(Color.purgeSurface)
+        .overlay(alignment: .top) { Color.primary.opacity(0.09).frame(height: 1) }
     }
 }
 
@@ -983,15 +1146,16 @@ extension PurgeCategory {
         }
     }
 
+    /// Data colours. None is teal or system blue, so they never read as something to click.
     var color: Color {
         switch self {
-        case .buildFolder: .green
-        case .packageCache: .purple
-        case .xcodeCache: .blue
-        case .xcodeArchive: .orange
-        case .simulatorData: .pink
-        case .deviceSupport: .indigo
-        case .containerData: .brown
+        case .buildFolder: Color(hex: 0xF2A23A)
+        case .packageCache: Color(hex: 0x9B7BF0)
+        case .xcodeCache: Color(hex: 0x6C8CF5)
+        case .xcodeArchive: Color(hex: 0xA3C94A)
+        case .simulatorData: Color(hex: 0xF07A8C)
+        case .deviceSupport: Color(hex: 0x8E9BB0)
+        case .containerData: Color(hex: 0xB8916A)
         }
     }
 }
