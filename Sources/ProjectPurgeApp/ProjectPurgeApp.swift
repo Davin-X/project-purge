@@ -203,6 +203,14 @@ enum AgeUnit: String, CaseIterable, Identifiable {
     }
 }
 
+enum MoveFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case movable = "Can be moved"
+    case reviewOnly = "Review only"
+
+    var id: Self { self }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published var items: [PurgeItem] = []
@@ -214,6 +222,7 @@ final class AppModel: ObservableObject {
     @Published var category: PurgeCategory? { didSet { deselectHidden() } }
     /// Age filter; unknown ages are hidden by every option except "Any age".
     @Published var ageFilter: AgeFilter = .any { didSet { deselectHidden() } }
+    @Published var moveFilter = MoveFilter.all { didSet { deselectHidden() } }
     @Published var customAge = 2 { didSet { deselectHidden() } }
     @Published var customAgeUnit = AgeUnit.months { didSet { deselectHidden() } }
 
@@ -270,6 +279,17 @@ final class AppModel: ObservableObject {
         Set(group.items.map(\.id)).intersection(moveableIDs)
     }
 
+    var isFiltered: Bool {
+        category != nil || !search.isEmpty || ageFilter != .any || moveFilter != .all
+    }
+
+    func clearFilters() {
+        search = ""
+        category = nil
+        ageFilter = .any
+        moveFilter = .all
+    }
+
     func cancelScan() { scanCancel.cancel() }
 
     var selectedItems: [PurgeItem] {
@@ -296,6 +316,7 @@ final class AppModel: ObservableObject {
     var visibleItems: [PurgeItem] {
         items.filter { item in
             (category == nil || item.category == category) &&
+            (moveFilter == .all || moveableIDs.contains(item.id) == (moveFilter == .movable)) &&
             (ageDays.map { item.isOlderThan(days: $0) } ?? true) && (search.isEmpty ||
             item.name.localizedCaseInsensitiveContains(search) ||
             item.path.localizedCaseInsensitiveContains(search))
@@ -835,9 +856,8 @@ private struct HeaderView: View {
 
     private var subtitle: String {
         let visible = model.visibleItems
-        let isFiltered = model.category != nil || !model.search.isEmpty || model.ageFilter != .any
         let countPart: String
-        if isFiltered {
+        if model.isFiltered {
             countPart = "\(visible.count) of \(model.items.count) items shown"
         } else if model.items.isEmpty {
             countPart = model.isScanning ? "Scanning…" : "No developer artifacts found"
@@ -1004,6 +1024,18 @@ private struct FilterBarView: View {
             .disabled(selectable.isEmpty || model.isScanning || model.isCleaning)
             .help("Select every item shown that can be moved to the Trash")
             Spacer()
+            if model.isFiltered {
+                Button("Clear Filters") { model.clearFilters() }
+                    .help("Show everything again")
+            }
+            Picker("Show", selection: $model.moveFilter) {
+                ForEach(MoveFilter.allCases) { filter in
+                    Text(filter.rawValue).tag(filter)
+                }
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+            .help("Review only: items the app shows but never moves to the Trash")
             Picker("Age", selection: $model.ageFilter) {
                 ForEach(AgeFilter.allCases) { filter in
                     Text(filter.rawValue).tag(filter)
@@ -1277,11 +1309,7 @@ private struct EmptyStateView: View {
                           : "Project Purge did not find developer artifacts.")
                 .foregroundStyle(.secondary)
             if filtered {
-                Button("Clear Filters") {
-                    model.search = ""
-                    model.category = nil
-                    model.ageFilter = .any
-                }
+                Button("Clear Filters") { model.clearFilters() }
             }
             // Build folders live in projects, which are only scanned once the user adds them.
             if model.projectFolders.isEmpty && (model.category == nil || model.category == .buildFolder) {
