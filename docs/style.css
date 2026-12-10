@@ -1,0 +1,45 @@
+:root { color-scheme:light dark; --ink:light-dark(#10201d,#e6f2ef); --paper:light-dark(#f4f9f8,#0e1514); --line:light-dark(#cbdcd8,#263633); --accent:#2cc3aa }
+:root[data-theme=light] { color-scheme:light }
+:root[data-theme=dark] { color-scheme:dark }
+#theme { border:0; background:none; color:inherit; font:inherit; font-size:1.2rem; cursor:pointer; padding:0 .3rem }
+#theme svg { display:block }
+#theme .sun, :root[data-theme=dark] #theme .moon { display:none }
+:root[data-theme=dark] #theme .sun { display:block }
+@media (prefers-color-scheme:dark) { :root:not([data-theme=light]) #theme .sun { display:block } :root:not([data-theme=light]) #theme .moon { display:none } }
+* { box-sizing:border-box }
+body { margin:0; color:var(--ink); background:var(--paper); font:17px/1.6 -apple-system,"Avenir Next",sans-serif }
+header,main,footer { width:min(1100px,90%); margin:auto }
+header,footer,nav,.brand { display:flex; align-items:center; gap:1.4rem; flex-wrap:wrap }
+header,footer { justify-content:space-between; padding:1rem 0; border-bottom:1px solid var(--line) }
+a { color:inherit; text-underline-offset:4px }
+.brand,nav a,.button { text-decoration:none }
+.brand { gap:.4rem; font-weight:bold }
+nav a:hover,.brand:hover { text-decoration:underline }
+.hero { text-align:center; padding:clamp(2.5rem,6vw,5rem) 0 }
+h1 { font-size:clamp(2.3rem,5.5vw,4rem); line-height:1.08; letter-spacing:-.03em; max-width:18ch; margin:.4em auto }
+.hero p { max-width:56ch; margin-inline:auto }
+.button { display:inline-block; padding:.7em 1.4em; border-radius:6px; background:var(--accent); color:#10201d; font-weight:650; margin-top:.5rem }
+.button:hover { background:#4fd1bb }
+.small,footer { font-size:.85rem }
+.shot { display:block; width:100%; height:auto; border-radius:10px; box-shadow:0 14px 34px rgba(16,32,29,.18); margin:1rem auto 2rem }
+.chapter { border-top:1px solid var(--line); display:grid; grid-template-columns:1fr 2fr; gap:6%; padding:3.5rem 0; scroll-margin:1rem }
+.chapter > div { min-width:0 }
+.chapter h2 { margin:0; font-size:clamp(1.8rem,3.2vw,2.6rem); line-height:1.15 }
+.chapter > div > :first-child { margin-top:0 }
+h3 { margin:1.8rem 0 .3rem }
+h3 + p { margin-top:0 }
+li { margin-bottom:.6rem }
+pre { background:#10201d; color:#e4f3f0; border:1px solid var(--line); padding:1rem 1.15rem; border-radius:6px; font-size:.85rem; overflow-x:auto }
+code { font-family:Menlo,monospace; font-size:.9em; overflow-wrap:anywhere }
+pre code { overflow-wrap:normal }
+details { border-bottom:1px solid var(--line); padding:.8rem 0 }
+summary { font-weight:bold; cursor:pointer }
+footer { border-top:1px solid var(--line); border-bottom:0 }
+.skip { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+.skip:focus { clip-path:none; width:auto; height:auto; background:var(--paper); padding:.5rem }
+:focus-visible { outline:3px solid light-dark(#0b6e5f,#2cc3aa); outline-offset:3px }
+@media(max-width:740px) {
+ .chapter { grid-template-columns:1fr; gap:1.8rem; padding:2.4rem 0 }
+ header { gap:.5rem }
+ nav { gap:.9rem; font-size:.95rem }
+}
