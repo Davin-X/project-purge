@@ -49,6 +49,8 @@ final class SelectionTests: XCTestCase {
         model.moveableIDs = [shown.id, hidden.id]
         model.category = .buildFolder
         XCTAssertEqual(model.selectableIDs, [shown.id])
+        let all = model.visibleGroups.reduce(into: Set<FindingIdentity>()) { $0.formUnion(model.selectableIDs(in: $1)) }
+        XCTAssertEqual(all, [shown.id])
     }
 
     func testReviewCommandQuotesPaths() {

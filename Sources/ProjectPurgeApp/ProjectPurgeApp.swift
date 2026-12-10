@@ -248,6 +248,11 @@ final class AppModel: ObservableObject {
         Set(visibleItems.map(\.id)).intersection(moveableIDs)
     }
 
+    /// What a folder or repo header's checkbox covers: its shown, movable items.
+    func selectableIDs(in group: ItemGroup) -> Set<FindingIdentity> {
+        Set(group.items.map(\.id)).intersection(moveableIDs)
+    }
+
     func cancelScan() { scanCancel.cancel() }
 
     var selectedItems: [PurgeItem] {
@@ -873,7 +878,7 @@ private struct HeaderView: View {
             }
             if model.isScanning {
                 HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
+                    Spinner(size: 14)
                     Text("Scanning… \(model.scanFound) found")
                         .font(.callout.weight(.medium))
                         .monospacedDigit()
@@ -995,6 +1000,22 @@ private struct FilterBarView: View {
     }
 }
 
+/// The system spinner is too pale to see here, especially in an inactive window.
+private struct Spinner: View {
+    let size: CGFloat
+
+    var body: some View {
+        TimelineView(.animation) { context in
+            Circle()
+                .trim(from: 0, to: 0.75)
+                .stroke(Color.purgeAccent, style: StrokeStyle(lineWidth: max(2, size / 8), lineCap: .round))
+                .rotationEffect(.degrees(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1) * 360))
+        }
+        .frame(width: size, height: size)
+        .accessibilityLabel("Scanning")
+    }
+}
+
 private struct ItemListView: View {
     let items: [PurgeItem]
     @ObservedObject var model: AppModel
@@ -1003,8 +1024,13 @@ private struct ItemListView: View {
         ScrollView {
             LazyVStack(spacing: 16) {
                 if items.isEmpty && model.isScanning {
-                    ProgressView("Scanning…")
-                        .padding(.top, 90)
+                    VStack(spacing: 14) {
+                        Spinner(size: 40)
+                        Text("Scanning… \(model.scanFound) found")
+                            .font(.headline)
+                            .monospacedDigit()
+                    }
+                    .padding(.top, 90)
                 } else if items.isEmpty {
                     EmptyStateView(filtered: !model.items.isEmpty, model: model)
                         .padding(.top, 90)
@@ -1012,6 +1038,19 @@ private struct ItemListView: View {
                     ForEach(model.visibleGroups) { group in
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 8) {
+                                let selectable = model.selectableIDs(in: group)
+                                Toggle("", isOn: Binding(
+                                    get: { !selectable.isEmpty && selectable.isSubset(of: model.selectedIDs) },
+                                    set: { on in
+                                        if on { model.selectedIDs.formUnion(selectable) }
+                                        else { model.selectedIDs.subtract(selectable) }
+                                    }
+                                ))
+                                .toggleStyle(.checkbox)
+                                .labelsHidden()
+                                .accessibilityLabel("Select all in \(group.title)")
+                                .help("Select everything in \(group.title) that can be moved to the Trash")
+                                .disabled(selectable.isEmpty || model.isScanning || model.isCleaning)
                                 Image(systemName: group.icon)
                                     .foregroundStyle(.secondary)
                                 Text(group.title)
@@ -1030,7 +1069,7 @@ private struct ItemListView: View {
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
                             }
-                            .padding(.horizontal, 4)
+                            .padding(.horizontal, 12)
                             VStack(spacing: 0) {
                                 ForEach(group.items) { item in
                                     ItemRow(model: model, item: item, largestBytes: items.map(\.estimatedAllocatedBytes).max() ?? 0)
