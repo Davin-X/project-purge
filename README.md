@@ -52,8 +52,32 @@ each one, and how long ago build folders were last worked on.
 
 ## 🚀 Install
 
-You need macOS 13 or later and Xcode or the Swift 6 toolchain. There are no
-prebuilt downloads yet.
+Requires macOS 13 or later. Works on Apple Silicon and Intel.
+
+1. Download **ProjectPurge.dmg** from the
+   [latest release](https://github.com/Davin-X/project-purge/releases/latest) and open it.
+2. Drag **Project Purge** onto **Applications**.
+3. The app is not notarized by Apple, so macOS blocks it the first time, saying
+   it can't be opened or is damaged. Remove the "downloaded from the internet"
+   flag once, in Terminal:
+
+   ```sh
+   xattr -dr com.apple.quarantine "/Applications/Project Purge.app"
+   ```
+
+4. Open Project Purge.
+
+### Update
+
+**Project Purge → Check for Updates…** asks GitHub for the latest release and
+offers to open the download page. Quit the app, then repeat the steps above,
+replacing the old copy. The app checks only when you choose that menu item.
+
+<details>
+<summary><b>Build from source instead</b></summary>
+<br>
+
+You need Xcode or the Swift 6 toolchain.
 
 ```sh
 git clone https://github.com/Davin-X/project-purge.git
@@ -62,34 +86,11 @@ cd project-purge
 open ".build/app/Project Purge.app"   # or drag it into /Applications
 ```
 
-The app is signed for your own Mac only. It is not notarized, so don't copy it
-to other Macs yet.
-
-<details>
-<summary><b>macOS says the app can't be opened or is damaged?</b></summary>
-<br>
-
-That happens when the app carries the "downloaded from the internet" flag, for
-example after copying it over AirDrop. If you built it yourself or trust where
-it came from, remove the flag:
-
-```sh
-xattr -dr com.apple.quarantine "/Applications/Project Purge.app"
-```
+To update a source build, quit the app and run `./scripts/update-app.sh`. It
+pulls the latest code, rebuilds, updates the copy in `/Applications` if you put
+one there, and opens the app.
 
 </details>
-
-### Update
-
-**Project Purge → Check for Updates…** tells you when there is something newer.
-To update, quit the app and run:
-
-```sh
-./scripts/update-app.sh
-```
-
-It pulls the latest code, rebuilds, updates the copy in `/Applications` if you
-put one there, and opens the app.
 
 ## 💻 The app
 
@@ -316,6 +317,14 @@ Command Line Tools, run SwiftPM with the Xcode developer directory:
 
 ```sh
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
+```
+
+To publish a release, push a version tag from `main`. GitHub Actions runs the
+tests, builds the installer and attaches it to a new release:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
 ```
 
 ## 🧰 More Mac apps by me

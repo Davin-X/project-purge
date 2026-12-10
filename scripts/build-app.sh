@@ -1,12 +1,17 @@
 #!/bin/sh
 # Builds "Project Purge.app" into .build/app/ from the ProjectPurgeApp target.
-# shortcut: ad-hoc signed, host architecture only; needs a Developer ID and notarization to share it.
+# UNIVERSAL=1 builds for Apple Silicon and Intel (needs full Xcode).
+# shortcut: ad-hoc signed, so downloads need the quarantine step; use a Developer ID and notarization to remove it.
 set -eu
 cd "$(dirname "$0")/.."
 
+# The latest tag, so a source build is not told to "update" to what it already has.
+VERSION="${VERSION:-$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null | sed 's/^v//')}"
 VERSION="${VERSION:-0.1.0}"
-swift build -c release --product ProjectPurgeApp
-BIN="$(swift build -c release --show-bin-path)/ProjectPurgeApp"
+set -- -c release
+[ -z "${UNIVERSAL:-}" ] || set -- "$@" --arch arm64 --arch x86_64
+swift build "$@" --product ProjectPurgeApp
+BIN="$(swift build "$@" --show-bin-path)/ProjectPurgeApp"
 
 APP=".build/app/Project Purge.app"
 rm -rf "$APP"
@@ -33,10 +38,6 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
-
-# For "Check for Updates": where this build came from. plutil handles any characters in the path.
-plutil -insert SourceFolder -string "$PWD" "$APP/Contents/Info.plist"
-plutil -insert SourceCommit -string "$(git rev-parse HEAD 2>/dev/null || true)" "$APP/Contents/Info.plist"
 
 codesign --force --sign - "$APP"
 codesign --verify "$APP"
