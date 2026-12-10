@@ -175,21 +175,31 @@ enum AgeFilter: String, CaseIterable, Identifiable {
     case month1 = "Older than 1 month"
     case month3 = "Older than 3 months"
     case month6 = "Older than 6 months"
+    case custom = "Custom…"
 
     var id: Self { self }
 
     var days: Int? {
         switch self {
-        case .any: nil
+        case .any, .custom: nil
         case .month1: 30
         case .month3: 90
         case .month6: 180
         }
     }
+}
 
-    func matches(_ item: PurgeItem) -> Bool {
-        guard let days else { return true }
-        return item.isOlderThan(days: days)
+enum AgeUnit: String, CaseIterable, Identifiable {
+    case days, months, years
+
+    var id: Self { self }
+
+    var days: Int {
+        switch self {
+        case .days: 1
+        case .months: 30
+        case .years: 365
+        }
     }
 }
 
@@ -204,6 +214,13 @@ final class AppModel: ObservableObject {
     @Published var category: PurgeCategory? { didSet { deselectHidden() } }
     /// Age filter; unknown ages are hidden by every option except "Any age".
     @Published var ageFilter: AgeFilter = .any { didSet { deselectHidden() } }
+    @Published var customAge = 2 { didSet { deselectHidden() } }
+    @Published var customAgeUnit = AgeUnit.months { didSet { deselectHidden() } }
+
+    /// Minimum age to show, in days; nil shows every age.
+    var ageDays: Int? {
+        ageFilter == .custom ? min(max(customAge, 1), 999) * customAgeUnit.days : ageFilter.days
+    }
     @Published var selectedIDs = Set<FindingIdentity>()
     /// Findings the CLI may move; the rest are plan-only and cannot be selected.
     @Published var moveableIDs = Set<FindingIdentity>()
@@ -278,7 +295,8 @@ final class AppModel: ObservableObject {
     /// Findings after the sidebar category, the search text, and the age filter.
     var visibleItems: [PurgeItem] {
         items.filter { item in
-            (category == nil || item.category == category) && ageFilter.matches(item) && (search.isEmpty ||
+            (category == nil || item.category == category) &&
+            (ageDays.map { item.isOlderThan(days: $0) } ?? true) && (search.isEmpty ||
             item.name.localizedCaseInsensitiveContains(search) ||
             item.path.localizedCaseInsensitiveContains(search))
         }
@@ -994,6 +1012,21 @@ private struct FilterBarView: View {
             .pickerStyle(.menu)
             .fixedSize()
             .help("Show only findings older than the selected age")
+            if model.ageFilter == .custom {
+                TextField("Number", value: $model.customAge, format: .number)
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 52)
+                    .accessibilityLabel("Older than this number")
+                    .help("1 to 999, then press Return")
+                Picker("Unit", selection: $model.customAgeUnit) {
+                    ForEach(AgeUnit.allCases) { unit in
+                        Text(unit.rawValue).tag(unit)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 10)

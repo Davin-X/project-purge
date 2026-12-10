@@ -61,6 +61,18 @@ final class SelectionTests: XCTestCase {
                        "git -C '/p/it'\\''s; rm -rf ~' status --short --ignored")
     }
 
+    func testCustomAge() {
+        let model = AppModel()
+        model.ageFilter = .custom
+        model.customAge = 2
+        model.customAgeUnit = .years
+        XCTAssertEqual(model.ageDays, 730)
+        model.customAge = 0
+        XCTAssertEqual(model.ageDays, 365)
+        model.customAge = .max
+        XCTAssertEqual(model.ageDays, 999 * 365)
+    }
+
     /// A selected item that a filter hides could be trashed unnoticed.
     func testEveryFilterDeselectsHiddenItems() {
         let item = PurgeItem(identity: FindingIdentity(canonicalPath: "/p/node_modules"),
@@ -73,6 +85,7 @@ final class SelectionTests: XCTestCase {
             ("category", { model.category = .packageCache }),
             ("search", { model.search = "no match" }),
             ("age", { model.ageFilter = .month1 }),
+            ("custom age", { model.ageFilter = .custom }),
         ]
         for (filter, apply) in hide {
             model.category = nil
