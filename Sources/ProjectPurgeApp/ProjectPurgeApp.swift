@@ -430,24 +430,20 @@ final class AppModel: ObservableObject {
         return limit
     }
 
-    /// The owning tool's own command for a review-only finding. Never `rm`.
+    /// A command that shows what is in a review-only finding. Read-only on purpose:
+    /// even `git worktree remove` deletes ignored files such as `.env` for good.
     nonisolated static func reviewCommand(_ item: PurgeItem) -> String? {
-        // Folder names are untrusted input to a shell.
-        func quoted(_ path: String) -> String {
-            "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        }
         if item.category == .agentWorktree {
-            let paths = [item.project?.root ?? item.path, item.path]
-            guard !paths.joined().unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
-            // No --force: git refuses if the worktree has uncommitted changes.
-            return "git -C \(quoted(paths[0])) worktree remove \(quoted(paths[1]))"
+            // Folder names are untrusted input to a shell.
+            guard !item.path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
+            let quoted = "'" + item.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+            return "git -C \(quoted) status --short --ignored"
         }
         switch item.evidence {
-        case "Simulator devices": return "xcrun simctl delete unavailable"
+        case "Simulator devices": return "xcrun simctl list devices"
         case "Docker data", "OrbStack data", "Colima data": return "docker system df"
         case "Lima data": return "limactl list"
         case "Rust toolchains": return "rustup toolchain list"
-        case "Dart and Flutter packages": return "dart pub cache clean"
         default: return nil
         }
     }
@@ -746,6 +742,7 @@ private struct SidebarView: View {
                     .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(count == 0 && !isSelected ? Color.secondary : Color.primary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 Spacer(minLength: 4)
                 if count > 0 {
                     Text("\(count)")
@@ -1164,7 +1161,7 @@ private struct ItemRow: View {
                     if let block {
                         Text(block).foregroundStyle(.secondary)
                         if let command = AppModel.reviewCommand(item) {
-                            Text("To handle it yourself, run this in Terminal:")
+                            Text("To see what is in it, run this in Terminal:")
                             Text(command)
                                 .font(.system(.caption, design: .monospaced))
                                 .textSelection(.enabled)

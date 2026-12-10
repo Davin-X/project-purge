@@ -56,7 +56,7 @@ final class SelectionTests: XCTestCase {
                                  path: "/p/it's; rm -rf ~", category: .agentWorktree,
                                  estimatedAllocatedBytes: 1, detail: "")
         XCTAssertEqual(AppModel.reviewCommand(worktree),
-                       "git -C '/p/it'\\''s; rm -rf ~' worktree remove '/p/it'\\''s; rm -rf ~'")
+                       "git -C '/p/it'\\''s; rm -rf ~' status --short --ignored")
     }
 
     /// A selected item that a filter hides could be trashed unnoticed.
