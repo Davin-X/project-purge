@@ -274,8 +274,9 @@ final class AppModel: ObservableObject {
                 self?.issues = issues
                 self?.limitsHit = summary.scan.limitsHit
                 self?.wasCancelled = summary.scan.cancelled
-                // Keep only selections whose finding identity survived the rescan.
-                self?.selectedIDs.formIntersection(moveable)
+                // Keep only selections that survived the rescan and are still shown by the age filter.
+                let shown = self.map { model in summary.items.filter(model.ageFilter.matches).map(\.id) } ?? []
+                self?.selectedIDs.formIntersection(moveable.intersection(shown))
                 self?.isScanning = false
                 let issueNote = issues.isEmpty ? "" : " — \(issues.count) scan issue(s)"
                 self?.lastAction = summary.items.isEmpty
