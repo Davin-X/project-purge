@@ -23,6 +23,12 @@ struct ProjectPurgeApp: App {
            let divider = toolbar.items.firstIndex(where: { $0 is NSTrackingSeparatorToolbarItem }) {
             toolbar.removeItem(at: divider)
         }
+        // Without the divider, the space before the sidebar button pushes it to the middle.
+        if let toolbar = window.toolbar,
+           let toggle = toolbar.items.firstIndex(where: { $0.itemIdentifier.rawValue.hasSuffix(".toggleSidebar") }),
+           toggle > 0, toolbar.items[toggle - 1].itemIdentifier == .flexibleSpace {
+            toolbar.removeItem(at: toggle - 1)
+        }
     }
 
     var body: some Scene {
