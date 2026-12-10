@@ -4,6 +4,13 @@ import ProjectPurgeCore
 
 @MainActor
 final class SelectionTests: XCTestCase {
+    /// The ring must not promise space from another disk.
+    func testHomeDiskCheck() {
+        XCTAssertTrue(AppModel.isOnHomeDisk(NSHomeDirectory()))
+        XCTAssertFalse(AppModel.isOnHomeDisk("/dev"))  // its own filesystem
+        XCTAssertFalse(AppModel.isOnHomeDisk("/no/such/path"))
+    }
+
     /// A selected item that a filter hides could be trashed unnoticed.
     func testEveryFilterDeselectsHiddenItems() {
         let item = PurgeItem(identity: FindingIdentity(canonicalPath: "/p/node_modules"),

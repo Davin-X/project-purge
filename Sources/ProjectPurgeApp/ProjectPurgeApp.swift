@@ -245,6 +245,11 @@ final class AppModel: ObservableObject {
         items.filter { selectedIDs.contains($0.id) }
     }
 
+    /// Selected bytes that would free space on the home disk. Other disks have their own Trash.
+    var estimatedHomeDiskSelectedBytes: UInt64 {
+        selectedItems.filter { homeDiskIDs.contains($0.id) }.reduce(0) { $0 + $1.estimatedAllocatedBytes }
+    }
+
     var estimatedSelectedBytes: UInt64 {
         selectedItems.reduce(0) { $0 + $1.estimatedAllocatedBytes }
     }
@@ -299,6 +304,15 @@ final class AppModel: ObservableObject {
         return (UInt64(total), UInt64(free))
     }
 
+    nonisolated static func isOnHomeDisk(_ path: String) -> Bool {
+        func volume(_ url: URL) -> NSObject? {
+            (try? url.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
+        }
+        guard let home = volume(FileManager.default.homeDirectoryForCurrentUser),
+              let other = volume(URL(fileURLWithPath: path)) else { return false }
+        return home.isEqual(other)
+    }
+
     /// Bytes per category, largest first.
     static func byCategory(_ items: [PurgeItem]) -> [(category: PurgeCategory, bytes: UInt64)] {
         Dictionary(grouping: items, by: \.category)
@@ -316,6 +330,8 @@ final class AppModel: ObservableObject {
     @Published var isCleaning = false
     @Published var detailID: FindingIdentity?
     @Published var showingIssues = false
+    /// Findings on the same disk as the home folder, the one the ring shows.
+    @Published var homeDiskIDs: Set<FindingIdentity> = []
     @Published var confirmingTrash = false
     /// Shown in an alert after a move; nil hides it.
     @Published var cleanupReport: String?
@@ -358,6 +374,8 @@ final class AppModel: ObservableObject {
     func scan() {
         guard !isScanning, !isCleaning else { return }
         isScanning = true
+        detailID = nil
+        showingIssues = false
         let configuration = configuration()
         let folderPaths = projectFolders
         Task.detached { [weak self] in
@@ -368,7 +386,9 @@ final class AppModel: ObservableObject {
                 .filter { !FileManager.default.fileExists(atPath: $0) }
                 .map { ScanIssue(path: $0, message: "Project folder does not exist.") }
             let issues = summary.issues + missing
+            let homeDisk = Set(summary.items.filter { Self.isOnHomeDisk($0.path) }.map(\.id))
             await MainActor.run {
+                self?.homeDiskIDs = homeDisk
                 self?.moveableIDs = moveable
                 self?.moveBlocks = blocks
                 self?.disk = Self.diskSpace()
@@ -579,10 +599,10 @@ private struct SidebarView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 2) {
-                row("All findings", category: nil, key: "1")
+                row("All findings", category: nil, number: 1)
                 // Show every category so the sidebar spells out what the app covers.
                 ForEach(Array(PurgeCategory.allCases.enumerated()), id: \.element) { index, category in
-                    row(category.rawValue, category: category, key: Character("\(index + 2)"))
+                    row(category.rawValue, category: category, number: index + 2)
                 }
             }
             .padding(10)
@@ -606,7 +626,7 @@ private struct SidebarView: View {
         .navigationSplitViewColumnWidth(min: 190, ideal: 230, max: 360)
     }
 
-    private func row(_ title: String, category: PurgeCategory?, key: Character) -> some View {
+    private func row(_ title: String, category: PurgeCategory?, number: Int) -> some View {
         let isSelected = model.category == category
         let count = category.map { wanted in model.items.filter { $0.category == wanted }.count }
             ?? model.items.count
@@ -622,13 +642,13 @@ private struct SidebarView: View {
                     .accessibilityHidden(true)
                 Text(title)
                     .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? Color.purgeAccent : count == 0 ? Color.secondary : Color.primary)
+                    .foregroundStyle(count == 0 && !isSelected ? Color.secondary : Color.primary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if count > 0 {
                     Text("\(count)")
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(isSelected ? Color.purgeAccent : Color.secondary)
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                 }
             }
             .padding(.horizontal, 8)
@@ -638,7 +658,8 @@ private struct SidebarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .keyboardShortcut(KeyEquivalent(key), modifiers: .command)
+        .keyboardShortcut(number > 9 ? nil
+            : KeyboardShortcut(KeyEquivalent(Character("\(number)")), modifiers: .command))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -682,7 +703,7 @@ private struct ReclaimRing: View {
         .animation(.spring(response: 0.45, dampingFraction: 0.8), value: selected)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(freed > 0
-            ? "\(AppModel.size(free + freed)) free after moving the selection and emptying the Trash"
+            ? "About \(AppModel.size(free + freed)) free after moving the selection and emptying the Trash"
             : "\(AppModel.size(free)) free on this disk")
     }
 }
@@ -714,7 +735,7 @@ private struct HeaderView: View {
         VStack(alignment: .leading, spacing: 16) {
         HStack(alignment: .center, spacing: 18) {
             if let disk = model.disk {
-                ReclaimRing(total: disk.total, free: disk.free, selected: model.estimatedSelectedBytes)
+                ReclaimRing(total: disk.total, free: disk.free, selected: model.estimatedHomeDiskSelectedBytes)
             }
             VStack(alignment: .leading, spacing: 4) {
                 if total > 0 {
@@ -723,7 +744,7 @@ private struct HeaderView: View {
                             .font(.system(size: 44, weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(Color.purgeAccent)
-                        Text("reclaimable")
+                        Text("reclaimable (est.)")
                             .font(.title3)
                             .foregroundStyle(.secondary)
                     }
@@ -900,7 +921,7 @@ private struct ItemListView: View {
                             .padding(.horizontal, 4)
                             VStack(spacing: 0) {
                                 ForEach(group.items) { item in
-                                    ItemRow(model: model, item: item, groupBytes: group.totalBytes)
+                                    ItemRow(model: model, item: item, largestBytes: items.map(\.estimatedAllocatedBytes).max() ?? 0)
                                     if item.id != group.items.last?.id {
                                         Divider().padding(.leading, 80)
                                     }
@@ -920,7 +941,7 @@ private struct ItemListView: View {
 private struct ItemRow: View {
     @ObservedObject var model: AppModel
     let item: PurgeItem
-    let groupBytes: UInt64
+    let largestBytes: UInt64
 
     private var isSelected: Bool { model.selectedIDs.contains(item.id) }
 
@@ -987,14 +1008,14 @@ private struct ItemRow: View {
                     .lineLimit(1)
             }
 
-            // The bar compares this item with the rest of its group.
+            // The bar compares this item with the largest one shown.
             VStack(alignment: .trailing, spacing: 4) {
                 Text(item.size)
                     .font(.system(size: 14, weight: .semibold))
                     .monospacedDigit()
                 Capsule()
                     .fill(item.category.color)
-                    .frame(width: max(3, 60 * CGFloat(item.estimatedAllocatedBytes) / CGFloat(max(groupBytes, 1))),
+                    .frame(width: max(3, 60 * CGFloat(item.estimatedAllocatedBytes) / CGFloat(max(largestBytes, 1))),
                            height: 3)
                     .accessibilityHidden(true)
             }
