@@ -366,7 +366,7 @@ public enum CleanupEngine {
         }
         // A scan started inside an installed extension still must not break it.
         if item.category == .buildFolder,
-           ["/.vscode/extensions/", "/.cursor/extensions/"].contains(where: canonicalPath(item.path).contains) {
+           ProjectPurgeScanner.editorFolders.contains(where: { canonicalPath(item.path).contains("/\($0)/extensions/") }) {
             return "This folder belongs to an installed editor extension, plan-only"
         }
         if item.category == .buildFolder, ProjectMarkers.isMissing(for: canonicalPath(item.path)) {

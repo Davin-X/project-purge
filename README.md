@@ -149,8 +149,9 @@ not accepted.
   (needs `Package.swift`), `.gradle` (needs a Gradle build file) and `.venv` or
   `venv` (needs `requirements.txt`, `pyproject.toml`, `setup.py` or `Pipfile`; packages you installed by hand will not come back from
   those files). None of these count directly inside your home folder.
-- Old editor extensions are only the versions VS Code or Cursor listed in their
-  own `.obsolete` file. Installed extensions are never listed.
+- Old editor extensions are only the versions VS Code (including Insiders),
+  Cursor or Windsurf listed in their own `.obsolete` file. Installed extensions
+  are never offered for moving.
 - A finding that is a git repository, or sits inside one, is plan-only if git
   tracks any file in it (for example a committed `dist/` in a GitHub Action, or
   committed `Pods/`). If git cannot be run or fails, the move is refused too.

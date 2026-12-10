@@ -292,8 +292,9 @@ final class CleanupTests: XCTestCase {
     /// Only the versions the editor marked are listed; nothing else inside
     /// `extensions`, and nothing the file points at outside it.
     func testOnlyObsoleteExtensionsAreFound() throws {
+        for editor in [".vscode", ".vscode-insiders", ".cursor", ".windsurf"] {
         try withTemporaryDirectory { root in
-            let extensions = root.appendingPathComponent(".vscode/extensions")
+            let extensions = root.appendingPathComponent("\(editor)/extensions")
             for path in ["a.old-1.0.0/node_modules/x.js", "a.live-2.0.0/node_modules/x.js"] {
                 try writeFile(extensions.appendingPathComponent(path))
             }
@@ -320,6 +321,7 @@ final class CleanupTests: XCTestCase {
             let inside = ProjectPurgeScanner.scan(configuration(live)).items
             XCTAssertEqual(inside.count, 1)
             XCTAssertEqual(CleanupEngine.moveBlocks(inside).count, 1)
+        }
         }
     }
 

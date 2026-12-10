@@ -180,9 +180,12 @@ public enum ProjectPurgeScanner {
         ".git", "vendor", "Library", "Applications"
     ]
 
+    /// Editors whose `extensions` folder holds installed code that must not be touched.
+    static let editorFolders = [".vscode", ".vscode-insiders", ".cursor", ".windsurf"]
+
     private static func isEditorExtensions(_ url: URL) -> Bool {
         url.lastPathComponent == "extensions"
-            && [".vscode", ".cursor"].contains(url.deletingLastPathComponent().lastPathComponent)
+            && editorFolders.contains(url.deletingLastPathComponent().lastPathComponent)
     }
 
     private static func isAgentWorktrees(_ url: URL) -> Bool {
