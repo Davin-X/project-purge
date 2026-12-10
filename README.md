@@ -1,103 +1,119 @@
+<div align="center">
+
+<img src="assets/icon.svg" width="128" alt="Project Purge icon">
+
 # Project Purge
 
-**Understand developer disk usage. Change nothing by default.**
+**See what's eating your developer disk. Clean it without fear.**
 
-Project Purge is a macOS app and command-line tool that scans developer cache
-locations and project folders you point it at, then reports what it finds.
-Scanning and planning are read-only. Cleaning moves only the build folders and
-package caches you select to the macOS Trash; it never permanently deletes,
-archives, or restores a file.
+A macOS app and command-line tool for build folders, package caches and Xcode data.
 
-> Evidence first. Cleanup only on an explicit, revalidated selection.
+[![CI](https://github.com/Davin-X/project-purge/actions/workflows/ci.yml/badge.svg)](https://github.com/Davin-X/project-purge/actions/workflows/ci.yml)
+![macOS 13+](https://img.shields.io/badge/macOS-13%2B-111111?logo=apple)
+![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/license-MIT-11a08a)](LICENSE)
 
-## What it does
+[Install](#-install) · [The app](#-the-app) · [Command line](#-command-line) · [Safety](#-safe-by-design)
 
-- Scans global developer caches and Xcode/container data by default; project folders
-  are opt-in via `--root`
-- Detects `node_modules`, `Pods`, `target`, `build`, `dist`, `.next`, `.turbo`,
-  `.parcel-cache`, `.nuxt`, `.build`, `.gradle`, Python `.venv`/`venv`,
-  `.xcarchive` bundles, Xcode `DerivedData`, package caches, AI tool caches,
-  app logs, old VS Code and Cursor extension versions, AI agent git worktrees,
-  simulator data, device support, and container data (Docker, OrbStack, Colima,
-  Lima)
-- Groups findings under their repository (a directory with a `.git` child)
-- Reports each finding's path, category, evidence, and **estimated** allocated size
-- Shows how long ago build folders were last worked on, and can filter by age
-- Suppresses nested findings: a reported artifact owns its descendants
-- Plans a move without touching files, then moves only what you explicitly select
-- Revalidates identity, file count, and bytes immediately before each move
-- Reports scan issues explicitly, including unreadable and missing explicit roots
-- Outputs text or JSON for automation
-- Lists older app copies and versioned installers as **read-only information**
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/app-light.jpg">
+  <img src="docs/images/app-dark.jpg" width="800" alt="Project Purge showing 44 GB reclaimable, a storage bar by category, and build folders and caches listed with their sizes">
+</picture>
 
-Known limits:
+<sub>Shown with demo data.</sub>
 
-- Sizes are estimated allocated bytes (`st_blocks * 512`). Hard links are counted
-  once across a scan. APFS clones and shared extents are not detectable, so do
-  not treat the total as space you can reclaim.
-- Symlinks are never followed, in traversal or measurement. A root that is
-  itself a symlink is reported as an issue; pass its target with `--root`.
-- Traversal stops at `--max-depth` (default 12) and `--max-entries`
-  (default 5,000,000, counted across the whole scan). Hitting either is reported and exits `1`.
-- Age means the newest modification date of a regular file in the folder that
-  holds a build-folder finding, ignoring build folders and `.git`. Package
-  caches, unreadable folders, and runs that hit a limit have no age; they are
-  hidden by every age filter except "Any age".
-- Clean revalidation compares device, inode, creation date, file count, and
-  estimated bytes. It is a coarse inventory check, not a per-file manifest, and
-  a change between validation and the Trash move is still possible.
+</div>
 
-## Install
+---
 
-There are no prebuilt binaries yet. You need macOS 13 or later and Xcode or the
-Swift 6 toolchain.
+## ✨ What it finds
+
+| | What | Can it be moved to Trash? |
+|---|---|---|
+| 🏗️ | **Build folders**: `node_modules`, `Pods`, `target`, `build`, `dist`, `.next`, `.turbo`, `.parcel-cache`, `.nuxt`, `.build`, `.gradle`, `.venv`/`venv` | ✅ Yes, after safety checks |
+| 📦 | **Package caches**: npm, pnpm, Yarn, Bun, Cargo, SwiftPM, CocoaPods, Gradle, Go, pip, Homebrew and more | ✅ Yes, except [toolchain homes](#-command-line) |
+| 🤖 | **AI tool caches**: Claude, Codex, OpenCode | ✅ Yes |
+| 🧩 | **Old editor extensions**: VS Code, Cursor, Windsurf | ✅ Yes, only versions the editor retired |
+| 🔨 | **Xcode DerivedData** | ✅ Yes, while Xcode is closed |
+| 📱 | **Xcode archives, simulators, device support** | 👀 Review only |
+| 🐳 | **Container data**: Docker, OrbStack, Colima, Lima | 👀 Review only |
+| 🗂️ | **App logs and AI agent worktrees** | 👀 Review only |
+
+Findings are grouped by repository, with an estimated size, the evidence for
+each one, and how long ago build folders were last worked on.
+
+## 🔒 Safe by design
+
+- **Read-only by default.** Scanning and planning never change a file.
+- **Trash only.** Nothing is ever permanently deleted.
+- **You choose.** Only the items you select and confirm are moved.
+- **Checked twice.** Each folder is checked again just before it moves.
+- **Your work is protected.** Folders with git-tracked files, or a repository inside, stay put.
+
+## 🚀 Install
+
+You need macOS 13 or later and Xcode or the Swift 6 toolchain. There are no
+prebuilt downloads yet.
 
 ```sh
 git clone https://github.com/Davin-X/project-purge.git
 cd project-purge
-swift build -c release
-cp .build/release/project-purge /usr/local/bin/   # optional: put the CLI on your PATH
-```
-
-To build the app as `Project Purge.app`:
-
-```sh
 ./scripts/build-app.sh
 open ".build/app/Project Purge.app"   # or drag it into /Applications
 ```
 
-The bundle is ad-hoc signed for your own Mac and built for its architecture
-only. It is not notarized, so it is not meant to be copied to other Macs yet.
+The app is signed for your own Mac only. It is not notarized, so don't copy it
+to other Macs yet.
 
-To update later, quit the app and run this. It pulls the latest code, rebuilds,
-updates the copy in `/Applications` if you put one there, and opens the app.
+<details>
+<summary><b>macOS says the app can't be opened or is damaged?</b></summary>
+<br>
+
+That happens when the app carries the "downloaded from the internet" flag, for
+example after copying it over AirDrop. If you built it yourself or trust where
+it came from, remove the flag:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Project Purge.app"
+```
+
+</details>
+
+### Update
+
+**Project Purge → Check for Updates…** tells you when there is something newer.
+To update, quit the app and run:
 
 ```sh
 ./scripts/update-app.sh
 ```
 
-**Project Purge → Check for Updates…** tells you when there is something newer.
-It asks GitHub through git, from the folder the app was built in.
+It pulls the latest code, rebuilds, updates the copy in `/Applications` if you
+put one there, and opens the app.
 
-## Build and run from source
+## 💻 The app
+
+1. **Scan.** Default developer folders are scanned. Add your own with
+   **File › Add Project Folder…** or in Settings.
+2. **Review.** See a storage bar by category and how full your disk is. Filter by
+   category, search, age, or movable and review-only. Hover a finding for its
+   evidence, or its **Review only** label to learn why it can't move.
+3. **Select.** Tick items, tick a whole project folder, or use Select All.
+   Changing a filter deselects whatever it hides.
+4. **Move to Trash…** Confirm the list of paths and sizes. Project Purge rescans
+   and checks everything again before moving it.
+
+The Age menu offers any age, 1, 3 or 6 months, or a custom number of days,
+months or years. You can cancel a running scan, switch theme from the top bar,
+and copy a look-only Terminal command for some review-only items. All sizes are
+estimates.
+
+## 📟 Command line
 
 ```sh
-swift build
-swift run project-purge --scan
-swift run ProjectPurgeApp   # GUI: browse findings, move selected ones to the Trash
+swift build -c release
+cp .build/release/project-purge /usr/local/bin/   # optional: put it on your PATH
 ```
-
-The SwiftUI app in `Sources/ProjectPurgeApp` is a real SwiftPM target. It scans
-the default roots plus any project folders added with **File › Add Project
-Folder…** (or in Settings), shows a storage bar by category, how full the disk is, has theme and settings buttons in the top bar, a scan count with a Cancel button, a filter for movable or review-only items, Select All for what can be moved (plus a checkbox on each project folder), a copyable look-only Terminal command in the details of some review-only items, findings with age (including a custom number of days, months or years) and scan warnings (hover a
-finding for its evidence, or its **Review only** label for why it cannot move),
-and labels all sizes as estimates. The Age menu shows any age, or only findings older than
-1, 3, or 6 months. Changing the category, search, or age filter deselects
-findings it hides. **Move to Trash…** lists every selected path and size for
-confirmation, then runs the same checks as `--clean` (fresh rescan,
-Review only items refused) before moving the selected findings to the Trash.
-
-## CLI
 
 ```sh
 project-purge [--scan] [--root PATH]... [--max-depth N] [--max-entries N] [--older-than DAYS] [--json]
@@ -106,6 +122,11 @@ project-purge --clean --select PATH... --yes [--root PATH]... [--json]
 project-purge --version-shelf [--json]
 ```
 
+<details>
+<summary><b>Scanning and roots</b></summary>
+<br>
+
+- A reported folder owns everything inside it, so nothing is listed twice.
 - With no `--root`, Project Purge scans the global developer locations:
   Xcode `DerivedData`, `Archives`, device support (iOS, watchOS, tvOS,
   visionOS), CoreSimulator `Devices`, Android SDK and emulators, Docker,
@@ -133,7 +154,11 @@ project-purge --version-shelf [--json]
 - JSON items include `lastModified` as an ISO 8601 timestamp, or omit the key
   when the age is unknown.
 
-### Plan and clean
+</details>
+
+<details>
+<summary><b>Plan and clean: every rule</b></summary>
+<br>
 
 `--plan` and `--clean` take one or more `--select PATH` values. Each path must
 match exactly one current finding path reported by `--scan`; globs and "all" are
@@ -182,7 +207,11 @@ not accepted.
 - At the `yes` prompt, Ctrl-C exits immediately; nothing has moved yet.
 - `--archive` and `--restore` remain disabled.
 
-### Exit codes
+</details>
+
+<details>
+<summary><b>Exit codes</b></summary>
+<br>
 
 | Code | Meaning |
 |---|---|
@@ -191,7 +220,11 @@ not accepted.
 | 130 | Cancelled with SIGINT; a partial report is still printed |
 | 64 | Usage error, disabled command, or `--clean` without `--yes` (or without a typed `yes`) |
 
-### Output
+</details>
+
+<details>
+<summary><b>JSON output</b></summary>
+<br>
 
 Text mode prints findings plus a one-line estimation note. JSON is an object:
 
@@ -229,7 +262,11 @@ item is `{ item, inventory }`. `--clean --json` prints one result object:
 `trashedPath`. A refused clean uses the same result shape, with every selected
 item marked `failed` and the blocking issues listed.
 
-### Version Shelf
+</details>
+
+<details>
+<summary><b>Version Shelf</b></summary>
+<br>
 
 `--version-shelf` reports older app copies and versioned installers (`.dmg`,
 `.pkg`, `.xip` in Downloads). App sizes use the same allocated-bytes estimate
@@ -238,14 +275,38 @@ informational only: nothing can be archived or restored. Like `--scan`, it
 exits `1` and prints unreadable roots to stderr. Its JSON output is an object
 with `candidates` and `issues` arrays.
 
-## Disabled commands
-
 `--archive` and `--restore` are disabled. Running them prints an explanation and
 exits `64`. They cannot touch files.
 
-## Tests
+</details>
+
+<details>
+<summary><b>Known limits</b></summary>
+<br>
+
+- Sizes are estimated allocated bytes (`st_blocks * 512`). Hard links are counted
+  once across a scan. APFS clones and shared extents are not detectable, so do
+  not treat the total as space you can reclaim.
+- Symlinks are never followed, in traversal or measurement. A root that is
+  itself a symlink is reported as an issue; pass its target with `--root`.
+- Traversal stops at `--max-depth` (default 12) and `--max-entries`
+  (default 5,000,000, counted across the whole scan). Hitting either is reported and exits `1`.
+- Age means the newest modification date of a regular file in the folder that
+  holds a build-folder finding, ignoring build folders and `.git`. Package
+  caches, unreadable folders, and runs that hit a limit have no age; they are
+  hidden by every age filter except "Any age".
+- Clean revalidation compares device, inode, creation date, file count, and
+  estimated bytes. It is a coarse inventory check, not a per-file manifest, and
+  a change between validation and the Trash move is still possible.
+
+</details>
+
+## 🧑‍💻 Development
 
 ```sh
+swift build
+swift run project-purge --scan
+swift run ProjectPurgeApp   # the GUI
 swift test
 ```
 
@@ -256,3 +317,18 @@ Command Line Tools, run SwiftPM with the Xcode developer directory:
 ```sh
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 ```
+
+## 🧰 More Mac apps by me
+
+| App | What it does |
+|---|---|
+| [**VistoGallery**](https://davin-x.github.io/visto-gallery/) | Photo viewer, RAW editor and duplicate cleaner, with no cloud lock-in |
+| [**DockMission**](https://davin-x.github.io/dockmission/) | Window switcher where every window keeps its seat |
+| [**MergeFolders**](https://davin-x.github.io/mergefolders/) | Merge folders from Finder or Terminal without overwriting files |
+| [**Nymbra**](https://github.com/Davin-X/nymbra) | A native terminal emulator written from scratch |
+
+All of them: [davin-x.github.io](https://davin-x.github.io/)
+
+## 📄 License
+
+[MIT](LICENSE). To report a security problem, see [SECURITY.md](SECURITY.md).
