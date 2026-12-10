@@ -2,6 +2,10 @@
 :root[data-theme=light] { color-scheme:light }
 :root[data-theme=dark] { color-scheme:dark }
 #theme { border:0; background:none; color:inherit; font:inherit; font-size:1.2rem; cursor:pointer; padding:0 .3rem }
+#theme svg { display:block }
+#theme .sun, :root[data-theme=dark] #theme .moon { display:none }
+:root[data-theme=dark] #theme .sun { display:block }
+@media (prefers-color-scheme:dark) { :root:not([data-theme=light]) #theme .sun { display:block } :root:not([data-theme=light]) #theme .moon { display:none } }
 * { box-sizing:border-box }
 body { margin:0; color:var(--ink); background:var(--paper); font:17px/1.6 -apple-system,"Avenir Next",sans-serif }
 header,main,footer { width:min(1100px,90%); margin:auto }
