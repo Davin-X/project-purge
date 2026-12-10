@@ -12,11 +12,12 @@ archives, or restores a file.
 
 ## What it does
 
-- Scans global developer caches and Xcode/Docker data by default; project folders
+- Scans global developer caches and Xcode/container data by default; project folders
   are opt-in via `--root`
 - Detects `node_modules`, `Pods`, `target`, `build`, `dist`, `.next`, `.turbo`,
   `.parcel-cache`, `.nuxt`, `.xcarchive` bundles, Xcode `DerivedData`, package
-  caches, simulator data, device support, and Docker data
+  caches, simulator data, device support, and container data (Docker, OrbStack,
+  Colima, Lima)
 - Groups findings under their repository (a directory with a `.git` child)
 - Reports each finding's path, category, evidence, and **estimated** allocated size
 - Shows how long ago build folders were last worked on, and can filter by age
@@ -76,7 +77,7 @@ swift run ProjectPurgeApp   # GUI: browse findings, move selected ones to the Tr
 
 The SwiftUI app in `Sources/ProjectPurgeApp` is a real SwiftPM target. It scans
 the default roots plus any project folders added with **File › Add Project
-Folder…** (or in Settings), shows a storage bar by category, findings with age and scan warnings (hover a
+Folder…** (or in Settings), shows a storage bar by category, how full the disk is, has theme and settings buttons in the top bar, findings with age and scan warnings (hover a
 finding for its evidence, or its **Review only** label for why it cannot move),
 and labels all sizes as estimates. The Age menu shows any age, or only findings older than
 1, 3, or 6 months. Changing the category, search, or age filter deselects
@@ -94,9 +95,13 @@ project-purge --version-shelf [--json]
 ```
 
 - With no `--root`, Project Purge scans the global developer locations:
-  Xcode `DerivedData`, `Archives`, `iOS DeviceSupport`, CoreSimulator `Devices`,
-  Docker containers, pnpm/npm/Yarn/Cargo/SwiftPM/Gradle/Maven/Go caches, and
-  `~/.cache`. Missing default roots are skipped silently.
+  Xcode `DerivedData`, `Archives`, device support (iOS, watchOS, tvOS,
+  visionOS), CoreSimulator `Devices`, Android SDK and emulators, Docker,
+  OrbStack, Colima and Lima data, pnpm/npm/Yarn/Bun/Cargo/SwiftPM/CocoaPods/
+  Gradle/Maven/Go/pip/Dart caches, Homebrew and Playwright downloads, Rust
+  toolchains, and `~/.cache`. Missing default roots are skipped silently. A
+  default root macOS will not let it read is reported but does not block cleaning
+  other findings; OrbStack data may need Full Disk Access.
 - `--root PATH` is repeatable and **exclusive**: when present, only those roots
   are scanned. Missing explicit roots are reported as issues.
 - Nested or duplicate roots are deduplicated: the outer root wins and the
@@ -104,7 +109,7 @@ project-purge --version-shelf [--json]
 - If no configured root exists, the scan reports an issue instead of returning a
   silent empty success.
 - A provider root (DerivedData, a package cache, simulator/device support, or
-  Docker data) is reported as a single bucket finding rather than descended.
+  container data) is reported as a single bucket finding rather than descended.
   `Archives` is a normal root, so each `.xcarchive` is its own finding.
 - Findings inside a directory with a `.git` child get a `project` reference;
   nested repositories override the outer repository. Cache buckets are ungrouped.
@@ -127,9 +132,10 @@ not accepted.
   requires typing `yes`. On a non-TTY, `--yes` is the confirmation.
 - Only `.buildFolder` (for example `node_modules`, `target`) and `.packageCache`
   findings may be moved in this build. Xcode caches, archives, simulator data,
-  device support, and Docker data are plan-only. Toolchain/config homes that
-  share the cache category (`~/.cargo`, `~/.m2/repository`, `~/.cache`) are also
-  plan-only because they can hold binaries and credentials, not just caches.
+  device support, and container data are plan-only. Toolchain/config homes that
+  share the cache category (`~/.cargo`, `~/.m2/repository`, `~/.cache`,
+  `~/.rustup`, `~/.pub-cache`, the Android SDK) are also plan-only because they
+  can hold binaries and credentials, not just caches.
 - A folder named `build`, `dist` or `target` is plan-only unless a project file
   (`package.json`, `Cargo.toml`, `pom.xml`, `build.gradle`, `pyproject.toml`,
   `CMakeLists.txt` and similar) sits beside it.

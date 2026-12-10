@@ -70,47 +70,104 @@ func applyAppearance(_ value: String) {
     }
 }
 
+/// One click per theme: Light, Dark, System.
+private struct ThemeButton: View {
+    @AppStorage("appearance") private var appearance = "system"
+
+    var body: some View {
+        let next = appearance == "light" ? "dark" : appearance == "dark" ? "system" : "light"
+        Button {
+            appearance = next
+            applyAppearance(next)
+        } label: {
+            Label("Theme: \(appearance.capitalized). Switch to \(next.capitalized)",
+                  systemImage: appearance == "light" ? "sun.max" : appearance == "dark" ? "moon" : "display")
+        }
+        .help("Theme: \(appearance.capitalized). Click for \(next.capitalized)")
+    }
+}
+
+private struct SettingsButton: View {
+    var body: some View {
+        if #available(macOS 14, *) {
+            SettingsLink { Label("Settings", systemImage: "gearshape") }
+                .help("Settings (⌘,)")
+        } else {
+            Button {
+                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+            } label: { Label("Settings", systemImage: "gearshape") }
+            .help("Settings (⌘,)")
+        }
+    }
+}
+
 private struct SettingsView: View {
     @ObservedObject var model: AppModel
     @AppStorage("appearance") private var appearance = "system"
 
     var body: some View {
         Form {
-            Picker("Appearance:", selection: $appearance) {
-                Text("System").tag("system")
-                Text("Light").tag("light")
-                Text("Dark").tag("dark")
+            Section("Appearance") {
+                Picker("Theme", selection: $appearance) {
+                    Label("Light", systemImage: "sun.max").tag("light")
+                    Label("Dark", systemImage: "moon").tag("dark")
+                    Label("System", systemImage: "display").tag("system")
+                }
+                .pickerStyle(.segmented)
             }
-            .pickerStyle(.radioGroup)
 
-            LabeledContent("Project folders:") {
-                VStack(alignment: .leading, spacing: 6) {
-                    if model.projectFolders.isEmpty {
-                        Text("None. Add one to find build folders.")
+            Section {
+                if model.projectFolders.isEmpty {
+                    Text("No folders yet.").foregroundStyle(.secondary)
+                }
+                ForEach(model.projectFolders, id: \.self) { folder in
+                    HStack {
+                        Image(systemName: "folder.fill").foregroundStyle(Color.accentColor)
+                            .accessibilityHidden(true)
+                        Text((folder as NSString).abbreviatingWithTildeInPath)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(folder)
+                        Spacer()
+                        Button {
+                            model.projectFolders.removeAll { $0 == folder }
+                            model.scan()
+                        } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.borderless)
+                        .help("Stop scanning this folder")
+                        .accessibilityLabel("Remove \(folder)")
+                    }
+                }
+                Button("Add Folder…") { model.addProjectFolders() }
+            } header: {
+                Text("Project folders")
+                Text("Build folders like node_modules are only found inside these.")
+            }
+
+            Section("Permissions") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Full Disk Access")
+                        Text("Optional. Needed to measure protected data such as OrbStack.")
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    ForEach(model.projectFolders, id: \.self) { folder in
-                        HStack {
-                            Text((folder as NSString).abbreviatingWithTildeInPath)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .help(folder)
-                            Spacer()
-                            Button {
-                                model.projectFolders.removeAll { $0 == folder }
-                                model.scan()
-                            } label: { Image(systemName: "minus.circle") }
-                            .buttonStyle(.borderless)
-                            .help("Stop scanning this folder")
-                            .accessibilityLabel("Remove \(folder)")
-                        }
+                    Spacer()
+                    Button("Open System Settings") {
+                        NSWorkspace.shared.open(URL(string:
+                            "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
                     }
-                    Button("Add Folder…") { model.addProjectFolders() }
                 }
             }
+
+            Section("About") {
+                Label("Nothing leaves this Mac", systemImage: "lock.shield")
+                Link("Project Purge on GitHub",
+                     destination: URL(string: "https://github.com/Davin-X/project-purge")!)
+            }
         }
-        .padding(20)
-        .frame(width: 460)
+        .formStyle(.grouped)
+        .frame(width: 500, height: 500)
         .onChange(of: appearance) { applyAppearance($0) }
     }
 }
@@ -154,6 +211,7 @@ final class AppModel: ObservableObject {
     @Published var moveableIDs = Set<FindingIdentity>()
     /// Why each of the others cannot be moved.
     @Published var moveBlocks: [FindingIdentity: String] = [:]
+    @Published var disk: (total: UInt64, free: UInt64)?
     @Published var isScanning = false
     @Published var lastAction = ""
     /// Folders scanned for build folders on top of the default cache roots.
@@ -231,6 +289,23 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The disk holding the home folder. "Important usage" matches the free space Finder shows.
+    nonisolated static func diskSpace() -> (total: UInt64, free: UInt64)? {
+        let values = try? FileManager.default.homeDirectoryForCurrentUser.resourceValues(
+            forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey])
+        guard let total = values?.volumeTotalCapacity,
+              let free = values?.volumeAvailableCapacityForImportantUsage,
+              total > 0, free >= 0, free <= total else { return nil }
+        return (UInt64(total), UInt64(free))
+    }
+
+    /// Bytes per category, largest first.
+    static func byCategory(_ items: [PurgeItem]) -> [(category: PurgeCategory, bytes: UInt64)] {
+        Dictionary(grouping: items, by: \.category)
+            .map { (category: $0.key, bytes: $0.value.reduce(0) { $0 + $1.estimatedAllocatedBytes }) }
+            .sorted { $0.bytes > $1.bytes }
+    }
+
     static func size(_ bytes: UInt64) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
@@ -294,6 +369,7 @@ final class AppModel: ObservableObject {
             await MainActor.run {
                 self?.moveableIDs = moveable
                 self?.moveBlocks = blocks
+                self?.disk = Self.diskSpace()
                 self?.items = summary.items
                 self?.issues = issues
                 self?.limitsHit = summary.scan.limitsHit
@@ -338,6 +414,13 @@ private struct MainView: View {
             .background(Color(nsColor: .windowBackgroundColor))
         }
         .navigationTitle("Project Purge")
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Spacer()
+                ThemeButton()
+                SettingsButton()
+            }
+        }
         .sheet(isPresented: $model.confirmingTrash) { TrashConfirmationView(model: model) }
         .alert("Move to Trash", isPresented: Binding(
             get: { model.cleanupReport != nil },
@@ -451,12 +534,18 @@ private struct SidebarView: View {
         // Breathing room under the top bar.
         .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 10) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Label("Nothing leaves this Mac", systemImage: "lock.shield")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+            VStack(alignment: .leading, spacing: 20) {
+                if let disk = model.disk {
+                    DiskRingView(total: disk.total, free: disk.free,
+                                 parts: AppModel.byCategory(model.items))
+                }
+                Label("Nothing leaves this Mac", systemImage: "lock.shield")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
         .navigationSplitViewColumnWidth(min: 190, ideal: 240, max: 600)
     }
@@ -476,6 +565,67 @@ private struct SidebarView: View {
         .font(.system(size: 14))
         .padding(.vertical, 4)
         .badge(count)
+    }
+}
+
+/// How full the disk is, and which categories take the space.
+private struct DiskRingView: View {
+    let total: UInt64
+    let free: UInt64
+    let parts: [(category: PurgeCategory, bytes: UInt64)]
+
+    private struct Slice: Identifiable {
+        let id: String
+        let bytes: UInt64
+        let color: Color
+    }
+
+    private var slices: [Slice] {
+        var left = total - free
+        var result = parts.map { part -> Slice in
+            let bytes = min(part.bytes, left)  // findings are estimates; never exceed what is used
+            left -= bytes
+            return Slice(id: part.category.rawValue, bytes: bytes, color: part.category.color)
+        }
+        result.append(Slice(id: "Other files", bytes: left, color: .secondary.opacity(0.6)))
+        result.append(Slice(id: "Free", bytes: free, color: .secondary.opacity(0.18)))
+        return result
+    }
+
+    var body: some View {
+        let slices = self.slices
+        VStack(spacing: 12) {
+            ZStack {
+                ForEach(Array(slices.enumerated()), id: \.element.id) { index, slice in
+                    let start = Double(slices[..<index].reduce(0) { $0 + $1.bytes }) / Double(total)
+                    Circle()
+                        .trim(from: start, to: start + Double(slice.bytes) / Double(total))
+                        .stroke(slice.color, lineWidth: 14)
+                        .rotationEffect(.degrees(-90))  // start at the top
+                }
+                VStack(spacing: 0) {
+                    Text(AppModel.size(free))
+                        .font(.system(.title3, design: .rounded).weight(.bold))
+                    Text("free").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 116, height: 116)
+            .accessibilityHidden(true)  // the legend says the same in text
+            VStack(spacing: 5) {
+                ForEach(slices) { slice in
+                    HStack(spacing: 6) {
+                        Circle().fill(slice.color).frame(width: 8, height: 8)
+                        Text(slice.id).foregroundStyle(.secondary)
+                        Spacer()
+                        Text(AppModel.size(slice.bytes)).monospacedDigit()
+                    }
+                    .lineLimit(1)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .font(.caption)
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -544,9 +694,7 @@ private struct StorageBarView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        let parts = Dictionary(grouping: model.visibleItems, by: \.category)
-            .map { (category: $0.key, bytes: $0.value.reduce(0) { $0 + $1.estimatedAllocatedBytes }) }
-            .sorted { $0.bytes > $1.bytes }
+        let parts = AppModel.byCategory(model.visibleItems)
         let total = parts.reduce(0) { $0 + $1.bytes }
         // One category needs no breakdown.
         if parts.count > 1 && total > 0 {
@@ -707,7 +855,7 @@ private struct ItemRow: View {
                     if item.category != .buildFolder && !item.evidence.isEmpty {
                         Text(item.evidence)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.primary.opacity(0.7))
                             .lineLimit(1)
                     }
                     if let block {
@@ -722,7 +870,7 @@ private struct ItemRow: View {
                 }
                 Text(item.detail)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.7))
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -733,7 +881,7 @@ private struct ItemRow: View {
             if let age = item.ageDescription {
                 Text(age)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.7))
                     .lineLimit(1)
             }
 
@@ -755,6 +903,7 @@ private struct ItemRow: View {
         .padding(.vertical, 7)
         .background(isSelected ? Color.accentColor.opacity(0.18) : Color(nsColor: .controlBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 1))
     }
 }
 
@@ -836,11 +985,11 @@ extension PurgeCategory {
 
     var color: Color {
         switch self {
-        case .buildFolder: .mint
+        case .buildFolder: .green
         case .packageCache: .purple
         case .xcodeCache: .blue
         case .xcodeArchive: .orange
-        case .simulatorData: .teal
+        case .simulatorData: .pink
         case .deviceSupport: .indigo
         case .containerData: .brown
         }

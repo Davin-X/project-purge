@@ -112,8 +112,11 @@ public enum CleanupEngine {
             issues.append(ScanIssue(path: "", message: "\(limit) Plan may be incomplete."))
         }
         // Only issues that touch a selection, or a root the user passed, block this plan.
+        // A default root macOS will not let us read must not block everything else.
         let selected = selections.map(canonicalPath)
-        let rootPaths = Set(configuration.roots.flatMap { [$0.path, $0.standardizedFileURL.path] })
+        let rootPaths = configuration.rootsAreExplicit
+            ? Set(configuration.roots.flatMap { [$0.path, $0.standardizedFileURL.path] })
+            : []
         issues.append(contentsOf: summary.issues.filter { issue in
             if issue.path.isEmpty || rootPaths.contains(issue.path) { return true }
             let path = canonicalPath(issue.path)
