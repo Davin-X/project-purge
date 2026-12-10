@@ -12,9 +12,8 @@ are especially important: Project Purge's core promise is that it never
 permanently deletes a file and only moves explicitly selected findings to the
 Trash after revalidation (see the README's "Plan and clean" section).
 
-There is no published response-time commitment yet. If the repository has no
-private reporting enabled, open a public issue with a minimal, non-sensitive
-reproduction (paths and file contents from your machine are not needed).
+Use **Security → Report a vulnerability** on GitHub. There is no published
+response-time commitment yet.
 
 ## Supported versions
 

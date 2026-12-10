@@ -334,6 +334,8 @@ git push origin v0.1.0
 To build the installer locally, run `./scripts/package-dmg.sh`. It is written
 to `.build/dist/`.
 
+Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## 🧰 More Mac apps by me
 
 | App | What it does |
