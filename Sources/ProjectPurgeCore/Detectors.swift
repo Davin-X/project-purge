@@ -20,7 +20,8 @@ public struct DefaultDetector: Sendable {
         }
         switch name {
         case "node_modules", "Pods", "target", "build", "dist",
-             ".next", ".turbo", ".parcel-cache", ".nuxt":
+             ".next", ".turbo", ".parcel-cache", ".nuxt",
+             ".build", ".gradle", ".venv", "venv":
             return DetectorMatch(category: .buildFolder, evidence: "matched folder name `\(name)`")
         case "DerivedData":
             return DetectorMatch(category: .xcodeCache, evidence: "matched folder name `\(name)`")
@@ -30,21 +31,32 @@ public struct DefaultDetector: Sendable {
     }
 }
 
-/// `build`, `dist` and `target` are ordinary folder names, so they only count
-/// as disposable when a project file sits beside them.
+/// Some folder names are ordinary or hold things you cannot rebuild, so they
+/// only count as disposable when a matching project file sits beside them.
 // shortcut: fixed marker list, other layouts (e.g. Xcode `build/`) stay plan-only until added.
 enum ProjectMarkers {
-    private static let ambiguousNames: Set<String> = ["build", "dist", "target"]
-    private static let files = [
-        "package.json", "Cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts",
-        "settings.gradle", "settings.gradle.kts", "build.sbt", "pyproject.toml",
+    private static let gradle = [
+        "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
+    ]
+    private static let python = [
+        "requirements.txt", "pyproject.toml", "setup.py", "setup.cfg", "Pipfile",
+    ]
+    private static let general = gradle + [
+        "package.json", "Cargo.toml", "pom.xml", "build.sbt", "pyproject.toml",
         "setup.py", "setup.cfg", "pubspec.yaml", "CMakeLists.txt",
     ]
+    private static let markers: [String: [String]] = [
+        "build": general, "dist": general, "target": general,
+        ".build": ["Package.swift"], ".gradle": gradle,
+        ".venv": python, "venv": python,
+    ]
 
-    static func isMissing(for path: String) -> Bool {
+    static func isMissing(for path: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
         let url = URL(fileURLWithPath: path)
-        guard ambiguousNames.contains(url.lastPathComponent) else { return false }
+        guard let files = markers[url.lastPathComponent] else { return false }
         let parent = url.deletingLastPathComponent()
+        // The home folder is not a project: `~/.gradle` holds credentials and settings.
+        if parent.resolvingSymlinksInPath().path == home.resolvingSymlinksInPath().path { return true }
         return !files.contains {
             FileManager.default.fileExists(atPath: parent.appendingPathComponent($0).path)
         }
@@ -134,6 +146,20 @@ public enum RootProviders {
         .init(pathSuffix: "/.m2/repository",
               category: .packageCache, evidence: "Maven repository",
               isMoveable: false),
+        .init(pathSuffix: "/Library/Caches/com.anthropic.claudefordesktop",
+              category: .appCache, evidence: "Claude app cache"),
+        .init(pathSuffix: "/Library/Caches/claude-cli-nodejs",
+              category: .appCache, evidence: "Claude Code cache"),
+        .init(pathSuffix: "/Library/Caches/ai.opencode.desktop",
+              category: .appCache, evidence: "OpenCode cache"),
+        .init(pathSuffix: "/Library/Caches/com.openai.codex",
+              category: .appCache, evidence: "Codex app cache"),
+        .init(pathSuffix: "/Library/Caches/Codex",
+              category: .appCache, evidence: "Codex cache"),
+        .init(pathSuffix: "/Library/Logs",
+              category: .appCache, evidence: "App logs", isMoveable: false),
+        .init(pathSuffix: "/.nuget/packages",
+              category: .packageCache, evidence: "NuGet packages"),
         .init(pathSuffix: "/.npm",
               category: .packageCache, evidence: "npm cache"),
         .init(pathSuffix: "/.cargo",

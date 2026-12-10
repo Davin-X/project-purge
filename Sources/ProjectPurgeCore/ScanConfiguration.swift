@@ -99,6 +99,15 @@ public struct ScanConfiguration: Sendable {
             ".gradle/caches",
             ".m2/repository",
             "go/pkg/mod/cache",
+            ".nuget/packages",
+            "Library/Caches/com.anthropic.claudefordesktop",
+            "Library/Caches/claude-cli-nodejs",
+            "Library/Caches/ai.opencode.desktop",
+            "Library/Caches/com.openai.codex",
+            "Library/Caches/Codex",
+            "Library/Logs",
+            ".vscode/extensions",
+            ".cursor/extensions",
         ].map { home.appendingPathComponent($0, isDirectory: true) }
     }
 }

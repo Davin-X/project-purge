@@ -252,6 +252,77 @@ final class CleanupTests: XCTestCase {
         }
     }
 
+    /// Which of the new finding kinds may move.
+    func testOnlyRebuildableProjectFoldersMove() throws {
+        try withTemporaryDirectory { root in
+            let movable = ["swift/.build", "py/.venv", "java/.gradle"]
+            let reviewOnly = ["bare/.build", "loose/venv", "home/.gradle",
+                              "repo/.claude/worktrees/feature-x"]
+            for path in movable + reviewOnly {
+                try writeFile(root.appendingPathComponent(path + "/a.bin"))
+            }
+            for path in ["py/.venv/pyvenv.cfg", "loose/venv/pyvenv.cfg",
+                         "swift/Package.swift", "py/requirements.txt", "java/build.gradle",
+                         // A folder merely named venv is not a finding.
+                         "docs/venv/notes.txt",
+                         // A worktree's build output is covered by the worktree itself.
+                         "repo/.claude/worktrees/feature-x/node_modules/a.js"] {
+                try writeFile(root.appendingPathComponent(path))
+            }
+            let items = ProjectPurgeScanner.scan(configuration(root)).items
+            let blocks = CleanupEngine.moveBlocks(items)
+            let base = root.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+            let found = Dictionary(uniqueKeysWithValues: items.map {
+                (String($0.path.dropFirst(base.count)), blocks[$0.id] == nil)
+            })
+            XCTAssertEqual(found, Dictionary(uniqueKeysWithValues:
+                movable.map { ($0, true) } + reviewOnly.map { ($0, false) }))
+        }
+    }
+
+    func testHomeFolderIsNotAProject() throws {
+        try withTemporaryDirectory { home in
+            try writeFile(home.appendingPathComponent("settings.gradle"))
+            try writeFile(home.appendingPathComponent("app/settings.gradle"))
+            XCTAssertTrue(ProjectMarkers.isMissing(for: home.path + "/.gradle", home: home))
+            XCTAssertFalse(ProjectMarkers.isMissing(for: home.path + "/app/.gradle", home: home))
+        }
+    }
+
+    /// Only the versions the editor marked are listed; nothing else inside
+    /// `extensions`, and nothing the file points at outside it.
+    func testOnlyObsoleteExtensionsAreFound() throws {
+        try withTemporaryDirectory { root in
+            let extensions = root.appendingPathComponent(".vscode/extensions")
+            for path in ["a.old-1.0.0/node_modules/x.js", "a.live-2.0.0/node_modules/x.js"] {
+                try writeFile(extensions.appendingPathComponent(path))
+            }
+            try writeFile(root.appendingPathComponent("outside/keep.txt"))
+            try writeFile(extensions.appendingPathComponent(".private/key"))
+            try FileManager.default.createSymbolicLink(
+                at: extensions.appendingPathComponent("linked-1.0.0"),
+                withDestinationURL: root.appendingPathComponent("outside"))
+            try Data("""
+            {"a.old-1.0.0":true,"a.live-2.0.0":false,"../../outside":true,\
+            "..":true,".":true,"":true,".private":true,"linked-1.0.0":true,"gone-1.0.0":true}
+            """.utf8).write(to: extensions.appendingPathComponent(".obsolete"))
+
+            // Same result whether the scan starts above the folder or at it.
+            for start in [root, extensions] {
+                let items = ProjectPurgeScanner.scan(configuration(start)).items
+                    .filter { !$0.path.hasSuffix("/outside") }
+                XCTAssertEqual(items.map(\.name), ["a.old-1.0.0"])
+                XCTAssertEqual(items.first?.category, .oldExtension)
+                XCTAssertTrue(CleanupEngine.moveBlocks(items).isEmpty)
+            }
+            let live = extensions.appendingPathComponent("a.live-2.0.0")
+            try writeFile(live.appendingPathComponent("package.json"))
+            let inside = ProjectPurgeScanner.scan(configuration(live)).items
+            XCTAssertEqual(inside.count, 1)
+            XCTAssertEqual(CleanupEngine.moveBlocks(inside).count, 1)
+        }
+    }
+
     func testExecuteAbortsWhenIdentityChanged() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("target")

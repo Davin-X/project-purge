@@ -95,7 +95,7 @@ public struct FileManagerTrashMover: TrashMoving {
 public enum CleanupEngine {
     /// Categories this build is allowed to move. Everything else stays plan-only.
     public static let cleanableCategories: Set<PurgeCategory> = [
-        .buildFolder, .packageCache, .xcodeCache
+        .buildFolder, .packageCache, .xcodeCache, .appCache, .oldExtension
     ]
 
     private static let xcodeRunningReason =
@@ -364,8 +364,13 @@ public enum CleanupEngine {
         guard RootProviders.isMoveable(URL(fileURLWithPath: item.path)) else {
             return "This path is a toolchain or config home, plan-only in this build"
         }
+        // A scan started inside an installed extension still must not break it.
+        if item.category == .buildFolder,
+           ["/.vscode/extensions/", "/.cursor/extensions/"].contains(where: canonicalPath(item.path).contains) {
+            return "This folder belongs to an installed editor extension, plan-only"
+        }
         if item.category == .buildFolder, ProjectMarkers.isMissing(for: canonicalPath(item.path)) {
-            return "No project file (package.json, Cargo.toml, ...) beside this folder, plan-only"
+            return "No project file (package.json, Package.swift, requirements.txt, ...) beside this folder, plan-only"
         }
         // Check the folder and every parent, not just item.project: the folder can
         // be a repository itself, or the scan root can sit inside one.

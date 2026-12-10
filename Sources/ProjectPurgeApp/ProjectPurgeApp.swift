@@ -1199,6 +1199,9 @@ extension PurgeCategory {
         case .simulatorData: "iphone"
         case .deviceSupport: "ipad"
         case .containerData: "cylinder.split.1x2"
+        case .appCache: "app.badge"
+        case .oldExtension: "puzzlepiece.extension"
+        case .agentWorktree: "arrow.triangle.branch"
         }
     }
 
@@ -1212,6 +1215,9 @@ extension PurgeCategory {
         case .simulatorData: Color(hex: 0xF07A8C)
         case .deviceSupport: Color(hex: 0x8E9BB0)
         case .containerData: Color(hex: 0xB8916A)
+        case .appCache: Color(hex: 0xD987D0)
+        case .oldExtension: Color(hex: 0xC9B23F)
+        case .agentWorktree: Color(hex: 0xE5735C)
         }
     }
 }
