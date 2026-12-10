@@ -175,22 +175,40 @@ enum AgeFilter: String, CaseIterable, Identifiable {
     case month1 = "Older than 1 month"
     case month3 = "Older than 3 months"
     case month6 = "Older than 6 months"
+    case custom = "Custom…"
 
     var id: Self { self }
 
     var days: Int? {
         switch self {
-        case .any: nil
+        case .any, .custom: nil
         case .month1: 30
         case .month3: 90
         case .month6: 180
         }
     }
+}
 
-    func matches(_ item: PurgeItem) -> Bool {
-        guard let days else { return true }
-        return item.isOlderThan(days: days)
+enum AgeUnit: String, CaseIterable, Identifiable {
+    case days, months, years
+
+    var id: Self { self }
+
+    var days: Int {
+        switch self {
+        case .days: 1
+        case .months: 30
+        case .years: 365
+        }
     }
+}
+
+enum MoveFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case movable = "Can be moved"
+    case reviewOnly = "Review only"
+
+    var id: Self { self }
 }
 
 @MainActor
@@ -204,6 +222,14 @@ final class AppModel: ObservableObject {
     @Published var category: PurgeCategory? { didSet { deselectHidden() } }
     /// Age filter; unknown ages are hidden by every option except "Any age".
     @Published var ageFilter: AgeFilter = .any { didSet { deselectHidden() } }
+    @Published var moveFilter = MoveFilter.all { didSet { deselectHidden() } }
+    @Published var customAge = 2 { didSet { deselectHidden() } }
+    @Published var customAgeUnit = AgeUnit.months { didSet { deselectHidden() } }
+
+    /// Minimum age to show, in days; nil shows every age.
+    var ageDays: Int? {
+        ageFilter == .custom ? min(max(customAge, 1), 999) * customAgeUnit.days : ageFilter.days
+    }
     @Published var selectedIDs = Set<FindingIdentity>()
     /// Findings the CLI may move; the rest are plan-only and cannot be selected.
     @Published var moveableIDs = Set<FindingIdentity>()
@@ -248,6 +274,22 @@ final class AppModel: ObservableObject {
         Set(visibleItems.map(\.id)).intersection(moveableIDs)
     }
 
+    /// What a folder or repo header's checkbox covers: its shown, movable items.
+    func selectableIDs(in group: ItemGroup) -> Set<FindingIdentity> {
+        Set(group.items.map(\.id)).intersection(moveableIDs)
+    }
+
+    var isFiltered: Bool {
+        category != nil || !search.isEmpty || ageFilter != .any || moveFilter != .all
+    }
+
+    func clearFilters() {
+        search = ""
+        category = nil
+        ageFilter = .any
+        moveFilter = .all
+    }
+
     func cancelScan() { scanCancel.cancel() }
 
     var selectedItems: [PurgeItem] {
@@ -273,7 +315,9 @@ final class AppModel: ObservableObject {
     /// Findings after the sidebar category, the search text, and the age filter.
     var visibleItems: [PurgeItem] {
         items.filter { item in
-            (category == nil || item.category == category) && ageFilter.matches(item) && (search.isEmpty ||
+            (category == nil || item.category == category) &&
+            (moveFilter == .all || moveableIDs.contains(item.id) == (moveFilter == .movable)) &&
+            (ageDays.map { item.isOlderThan(days: $0) } ?? true) && (search.isEmpty ||
             item.name.localizedCaseInsensitiveContains(search) ||
             item.path.localizedCaseInsensitiveContains(search))
         }
@@ -812,9 +856,8 @@ private struct HeaderView: View {
 
     private var subtitle: String {
         let visible = model.visibleItems
-        let isFiltered = model.category != nil || !model.search.isEmpty || model.ageFilter != .any
         let countPart: String
-        if isFiltered {
+        if model.isFiltered {
             countPart = "\(visible.count) of \(model.items.count) items shown"
         } else if model.items.isEmpty {
             countPart = model.isScanning ? "Scanning…" : "No developer artifacts found"
@@ -873,7 +916,7 @@ private struct HeaderView: View {
             }
             if model.isScanning {
                 HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
+                    Spinner(size: 14)
                     Text("Scanning… \(model.scanFound) found")
                         .font(.callout.weight(.medium))
                         .monospacedDigit()
@@ -981,6 +1024,18 @@ private struct FilterBarView: View {
             .disabled(selectable.isEmpty || model.isScanning || model.isCleaning)
             .help("Select every item shown that can be moved to the Trash")
             Spacer()
+            if model.isFiltered {
+                Button("Clear Filters") { model.clearFilters() }
+                    .help("Show everything again")
+            }
+            Picker("Show", selection: $model.moveFilter) {
+                ForEach(MoveFilter.allCases) { filter in
+                    Text(filter.rawValue).tag(filter)
+                }
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+            .help("Review only: items the app shows but never moves to the Trash")
             Picker("Age", selection: $model.ageFilter) {
                 ForEach(AgeFilter.allCases) { filter in
                     Text(filter.rawValue).tag(filter)
@@ -989,9 +1044,40 @@ private struct FilterBarView: View {
             .pickerStyle(.menu)
             .fixedSize()
             .help("Show only findings older than the selected age")
+            if model.ageFilter == .custom {
+                TextField("Number", value: $model.customAge, format: .number)
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 52)
+                    .accessibilityLabel("Older than this number")
+                    .help("1 to 999, then press Return")
+                Picker("Unit", selection: $model.customAgeUnit) {
+                    ForEach(AgeUnit.allCases) { unit in
+                        Text(unit.rawValue).tag(unit)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 10)
+    }
+}
+
+/// The system spinner is too pale to see here, especially in an inactive window.
+private struct Spinner: View {
+    let size: CGFloat
+
+    var body: some View {
+        TimelineView(.animation) { context in
+            Circle()
+                .trim(from: 0, to: 0.75)
+                .stroke(Color.purgeAccent, style: StrokeStyle(lineWidth: max(2, size / 8), lineCap: .round))
+                .rotationEffect(.degrees(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1) * 360))
+        }
+        .frame(width: size, height: size)
+        .accessibilityLabel("Scanning")
     }
 }
 
@@ -1003,8 +1089,13 @@ private struct ItemListView: View {
         ScrollView {
             LazyVStack(spacing: 16) {
                 if items.isEmpty && model.isScanning {
-                    ProgressView("Scanning…")
-                        .padding(.top, 90)
+                    VStack(spacing: 14) {
+                        Spinner(size: 40)
+                        Text("Scanning… \(model.scanFound) found")
+                            .font(.headline)
+                            .monospacedDigit()
+                    }
+                    .padding(.top, 90)
                 } else if items.isEmpty {
                     EmptyStateView(filtered: !model.items.isEmpty, model: model)
                         .padding(.top, 90)
@@ -1012,6 +1103,19 @@ private struct ItemListView: View {
                     ForEach(model.visibleGroups) { group in
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 8) {
+                                let selectable = model.selectableIDs(in: group)
+                                Toggle("", isOn: Binding(
+                                    get: { !selectable.isEmpty && selectable.isSubset(of: model.selectedIDs) },
+                                    set: { on in
+                                        if on { model.selectedIDs.formUnion(selectable) }
+                                        else { model.selectedIDs.subtract(selectable) }
+                                    }
+                                ))
+                                .toggleStyle(.checkbox)
+                                .labelsHidden()
+                                .accessibilityLabel("Select all in \(group.title)")
+                                .help("Select everything in \(group.title) that can be moved to the Trash")
+                                .disabled(selectable.isEmpty || model.isScanning || model.isCleaning)
                                 Image(systemName: group.icon)
                                     .foregroundStyle(.secondary)
                                 Text(group.title)
@@ -1030,7 +1134,7 @@ private struct ItemListView: View {
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
                             }
-                            .padding(.horizontal, 4)
+                            .padding(.horizontal, 12)
                             VStack(spacing: 0) {
                                 ForEach(group.items) { item in
                                     ItemRow(model: model, item: item, largestBytes: items.map(\.estimatedAllocatedBytes).max() ?? 0)
@@ -1205,11 +1309,7 @@ private struct EmptyStateView: View {
                           : "Project Purge did not find developer artifacts.")
                 .foregroundStyle(.secondary)
             if filtered {
-                Button("Clear Filters") {
-                    model.search = ""
-                    model.category = nil
-                    model.ageFilter = .any
-                }
+                Button("Clear Filters") { model.clearFilters() }
             }
             // Build folders live in projects, which are only scanned once the user adds them.
             if model.projectFolders.isEmpty && (model.category == nil || model.category == .buildFolder) {

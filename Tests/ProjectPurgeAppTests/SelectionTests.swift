@@ -49,6 +49,8 @@ final class SelectionTests: XCTestCase {
         model.moveableIDs = [shown.id, hidden.id]
         model.category = .buildFolder
         XCTAssertEqual(model.selectableIDs, [shown.id])
+        let all = model.visibleGroups.reduce(into: Set<FindingIdentity>()) { $0.formUnion(model.selectableIDs(in: $1)) }
+        XCTAssertEqual(all, [shown.id])
     }
 
     func testReviewCommandQuotesPaths() {
@@ -57,6 +59,21 @@ final class SelectionTests: XCTestCase {
                                  estimatedAllocatedBytes: 1, detail: "")
         XCTAssertEqual(AppModel.reviewCommand(worktree),
                        "git -C '/p/it'\\''s; rm -rf ~' status --short --ignored")
+    }
+
+    func testCustomAge() {
+        let model = AppModel()
+        model.ageFilter = .custom
+        model.customAge = 2
+        model.customAgeUnit = .years
+        XCTAssertEqual(model.ageDays, 730)
+        model.customAge = 0
+        XCTAssertEqual(model.ageDays, 365)
+        model.customAge = .max
+        XCTAssertEqual(model.ageDays, 999 * 365)
+        XCTAssertTrue(model.isFiltered)
+        model.clearFilters()
+        XCTAssertFalse(model.isFiltered)
     }
 
     /// A selected item that a filter hides could be trashed unnoticed.
@@ -71,11 +88,14 @@ final class SelectionTests: XCTestCase {
             ("category", { model.category = .packageCache }),
             ("search", { model.search = "no match" }),
             ("age", { model.ageFilter = .month1 }),
+            ("custom age", { model.ageFilter = .custom }),
+            ("review only", { model.moveFilter = .reviewOnly; model.moveableIDs = [item.id]; model.moveFilter = .reviewOnly }),
         ]
         for (filter, apply) in hide {
             model.category = nil
             model.search = ""
             model.ageFilter = .any
+            model.moveFilter = .all
             model.selectedIDs = [item.id]
             apply()
             XCTAssertTrue(model.selectedIDs.isEmpty, "\(filter) filter kept a hidden item selected")
