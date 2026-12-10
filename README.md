@@ -147,7 +147,8 @@ not accepted.
   (`package.json`, `Cargo.toml`, `pom.xml`, `build.gradle`, `pyproject.toml`,
   `CMakeLists.txt` and similar) sits beside it. The same goes for `.build`
   (needs `Package.swift`), `.gradle` (needs a Gradle build file) and `.venv` or
-  `venv` (needs `requirements.txt`, `pyproject.toml`, `setup.py` or `Pipfile`).
+  `venv` (needs `requirements.txt`, `pyproject.toml`, `setup.py` or `Pipfile`; packages you installed by hand will not come back from
+  those files). None of these count directly inside your home folder.
 - Old editor extensions are only the versions VS Code or Cursor listed in their
   own `.obsolete` file. Installed extensions are never listed.
 - A finding that is a git repository, or sits inside one, is plan-only if git

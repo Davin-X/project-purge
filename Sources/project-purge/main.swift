@@ -14,7 +14,7 @@ func usage() -> Never {
       project-purge --clean --select PATH... --yes [--root PATH]... [--json]
       project-purge --version-shelf [--json]
 
-    --clean moves selected build folders and package caches to the Trash.
+    --clean moves selected build folders, caches and old extensions to the Trash.
     --archive and --restore are disabled and will not touch files.
 
     """, stderr)

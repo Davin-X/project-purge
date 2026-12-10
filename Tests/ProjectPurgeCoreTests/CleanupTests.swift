@@ -280,6 +280,15 @@ final class CleanupTests: XCTestCase {
         }
     }
 
+    func testHomeFolderIsNotAProject() throws {
+        try withTemporaryDirectory { home in
+            try writeFile(home.appendingPathComponent("settings.gradle"))
+            try writeFile(home.appendingPathComponent("app/settings.gradle"))
+            XCTAssertTrue(ProjectMarkers.isMissing(for: home.path + "/.gradle", home: home))
+            XCTAssertFalse(ProjectMarkers.isMissing(for: home.path + "/app/.gradle", home: home))
+        }
+    }
+
     /// Only the versions the editor marked are listed; nothing else inside
     /// `extensions`, and nothing the file points at outside it.
     func testOnlyObsoleteExtensionsAreFound() throws {
@@ -289,12 +298,13 @@ final class CleanupTests: XCTestCase {
                 try writeFile(extensions.appendingPathComponent(path))
             }
             try writeFile(root.appendingPathComponent("outside/keep.txt"))
+            try writeFile(extensions.appendingPathComponent(".private/key"))
             try FileManager.default.createSymbolicLink(
                 at: extensions.appendingPathComponent("linked-1.0.0"),
                 withDestinationURL: root.appendingPathComponent("outside"))
             try Data("""
             {"a.old-1.0.0":true,"a.live-2.0.0":false,"../../outside":true,\
-            "..":true,".":true,"":true,"linked-1.0.0":true,"gone-1.0.0":true}
+            "..":true,".":true,"":true,".private":true,"linked-1.0.0":true,"gone-1.0.0":true}
             """.utf8).write(to: extensions.appendingPathComponent(".obsolete"))
 
             // Same result whether the scan starts above the folder or at it.
@@ -305,6 +315,11 @@ final class CleanupTests: XCTestCase {
                 XCTAssertEqual(items.first?.category, .oldExtension)
                 XCTAssertTrue(CleanupEngine.moveBlocks(items).isEmpty)
             }
+            let live = extensions.appendingPathComponent("a.live-2.0.0")
+            try writeFile(live.appendingPathComponent("package.json"))
+            let inside = ProjectPurgeScanner.scan(configuration(live)).items
+            XCTAssertEqual(inside.count, 1)
+            XCTAssertEqual(CleanupEngine.moveBlocks(inside).count, 1)
         }
     }
 

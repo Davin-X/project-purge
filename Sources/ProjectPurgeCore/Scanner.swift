@@ -196,7 +196,8 @@ public enum ProjectPurgeScanner {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent(".obsolete")),
               let marked = try? JSONDecoder().decode([String: Bool].self, from: data) else { return [] }
         return marked.filter(\.value).keys.sorted().compactMap { name in
-            guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { return nil }
+            // No dot names: that rules out `.`, `..` and `.git`.
+            guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/") else { return nil }
             let url = folder.appendingPathComponent(name, isDirectory: true)
             let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             return values?.isDirectory == true && values?.isSymbolicLink != true ? url : nil

@@ -364,6 +364,11 @@ public enum CleanupEngine {
         guard RootProviders.isMoveable(URL(fileURLWithPath: item.path)) else {
             return "This path is a toolchain or config home, plan-only in this build"
         }
+        // A scan started inside an installed extension still must not break it.
+        if item.category == .buildFolder,
+           ["/.vscode/extensions/", "/.cursor/extensions/"].contains(where: canonicalPath(item.path).contains) {
+            return "This folder belongs to an installed editor extension, plan-only"
+        }
         if item.category == .buildFolder, ProjectMarkers.isMissing(for: canonicalPath(item.path)) {
             return "No project file (package.json, Package.swift, requirements.txt, ...) beside this folder, plan-only"
         }

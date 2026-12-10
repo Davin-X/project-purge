@@ -51,10 +51,12 @@ enum ProjectMarkers {
         ".venv": python, "venv": python,
     ]
 
-    static func isMissing(for path: String) -> Bool {
+    static func isMissing(for path: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
         let url = URL(fileURLWithPath: path)
         guard let files = markers[url.lastPathComponent] else { return false }
         let parent = url.deletingLastPathComponent()
+        // The home folder is not a project: `~/.gradle` holds credentials and settings.
+        if parent.resolvingSymlinksInPath().path == home.resolvingSymlinksInPath().path { return true }
         return !files.contains {
             FileManager.default.fileExists(atPath: parent.appendingPathComponent($0).path)
         }
