@@ -249,7 +249,7 @@ private struct MainView: View {
             .background(Color(nsColor: .windowBackgroundColor))
             .toolbarBackground(.hidden, for: .windowToolbar)
         }
-        .searchable(text: $model.search, placement: .toolbar, prompt: "Search artifacts")
+        .searchable(text: $model.search, placement: .sidebar, prompt: "Search artifacts")
         .navigationTitle("Project Purge")
         .alert(trashTitle, isPresented: $model.confirmingTrash) {
             Button("Cancel", role: .cancel) {}
@@ -394,8 +394,9 @@ private struct HeaderView: View {
             } label: {
                 Label(model.isScanning ? "Scanning…" : "Scan Again", systemImage: "arrow.clockwise")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.borderedProminent)
             .disabled(model.isScanning || model.isCleaning)
+            .help("Scan again (⌘R)")
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 18)
