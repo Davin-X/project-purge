@@ -8,6 +8,9 @@ public enum PurgeCategory: String, Sendable, Codable, CaseIterable, Hashable {
     case simulatorData = "Simulator data"
     case deviceSupport = "Device support"
     case containerData = "Container data"
+    case appCache = "App cache"
+    case oldExtension = "Old extension"
+    case agentWorktree = "Agent worktree"
 }
 
 /// Which repository a finding belongs to, when the scan can prove one.
@@ -174,8 +177,31 @@ public enum ProjectPurgeScanner {
     static let depthLimitPrefix = "Skipped folders nested deeper than"
 
     private static let pruneNames: Set<String> = [
-        ".git", ".venv", "venv", "vendor", "Library", "Applications"
+        ".git", "vendor", "Library", "Applications"
     ]
+
+    private static func isEditorExtensions(_ url: URL) -> Bool {
+        url.lastPathComponent == "extensions"
+            && [".vscode", ".cursor"].contains(url.deletingLastPathComponent().lastPathComponent)
+    }
+
+    private static func isAgentWorktrees(_ url: URL) -> Bool {
+        url.lastPathComponent == "worktrees"
+            && url.deletingLastPathComponent().lastPathComponent == ".claude"
+    }
+
+    /// Versions the editor itself marked for removal in `.obsolete`. The file is
+    /// untrusted: only a real folder directly inside `extensions` counts.
+    private static func obsoleteExtensions(in folder: URL) -> [URL] {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(".obsolete")),
+              let marked = try? JSONDecoder().decode([String: Bool].self, from: data) else { return [] }
+        return marked.filter(\.value).keys.sorted().compactMap { name in
+            guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { return nil }
+            let url = folder.appendingPathComponent(name, isDirectory: true)
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            return values?.isDirectory == true && values?.isSymbolicLink != true ? url : nil
+        }
+    }
 
     private static func isDescendant(_ candidate: URL, of ancestor: URL) -> Bool {
         let ancestorComponents = ancestor.pathComponents
@@ -306,6 +332,14 @@ public enum ProjectPurgeScanner {
             ))
         }
 
+        // Installed extensions carry their own `node_modules`, so this folder is never walked.
+        func recordObsolete(in folder: URL) {
+            for url in ProjectPurgeScanner.obsoleteExtensions(in: folder) {
+                record(url, name: url.lastPathComponent, category: .oldExtension,
+                       evidence: "Old extension version the editor marked for removal", project: nil)
+            }
+        }
+
         for root in requestedRoots.kept {
             if isCancelled() { cancelled = true; break }
             let rootURL = root.standardizedFileURL
@@ -330,6 +364,13 @@ public enum ProjectPurgeScanner {
             if let match = RootProviders.match(for: rootURL) {
                 record(rootURL, name: rootURL.lastPathComponent,
                        category: match.category, evidence: match.evidence, project: nil)
+                reportProgress(rootURL.path, force: true)
+                if cancelled { break }
+                continue
+            }
+
+            if ProjectPurgeScanner.isEditorExtensions(rootURL) {
+                recordObsolete(in: rootURL)
                 reportProgress(rootURL.path, force: true)
                 if cancelled { break }
                 continue
@@ -378,7 +419,21 @@ public enum ProjectPurgeScanner {
                     guard values?.isDirectory == true else { continue }
 
                     let name = child.lastPathComponent
+                    if ProjectPurgeScanner.isAgentWorktrees(entry.url) {
+                        record(child, name: name, category: .agentWorktree,
+                               evidence: "Git worktree made by an AI agent", project: currentProject)
+                        continue
+                    }
                     if ProjectPurgeScanner.pruneNames.contains(name) { continue }
+                    if ProjectPurgeScanner.isEditorExtensions(child) {
+                        recordObsolete(in: child)
+                        continue
+                    }
+                    // `venv` is an ordinary word; only a real virtual environment counts.
+                    if name == "venv" || name == ".venv",
+                       !fm.fileExists(atPath: child.appendingPathComponent("pyvenv.cfg").path) {
+                        continue
+                    }
 
                     // Only a directory beyond the limit can hide a finding, so
                     // files and pruned directories never count as a limit hit.

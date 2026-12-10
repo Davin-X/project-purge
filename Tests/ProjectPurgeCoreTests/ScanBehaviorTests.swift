@@ -42,7 +42,8 @@ final class ScanBehaviorTests: XCTestCase {
     func testDetectorMatchesEveryNamedRule() {
         let detector = DefaultDetector()
         for name in ["node_modules", "Pods", "target", "build", "dist",
-                     ".next", ".turbo", ".parcel-cache", ".nuxt"] {
+                     ".next", ".turbo", ".parcel-cache", ".nuxt",
+                     ".build", ".gradle", ".venv", "venv"] {
             XCTAssertEqual(detector.match(directoryName: name)?.category, .buildFolder, name)
         }
         XCTAssertEqual(detector.match(directoryName: "DerivedData")?.category, .xcodeCache)
@@ -87,13 +88,21 @@ final class ScanBehaviorTests: XCTestCase {
             (".gradle/wrapper/dists", .packageCache),
             (".pub-cache", .packageCache),
             (".rustup", .packageCache),
+            (".nuget/packages", .packageCache),
+            ("Library/Caches/Codex", .appCache),
+            ("Library/Caches/com.openai.codex", .appCache),
+            ("Library/Caches/com.anthropic.claudefordesktop", .appCache),
+            ("Library/Caches/claude-cli-nodejs", .appCache),
+            ("Library/Caches/ai.opencode.desktop", .appCache),
+            ("Library/Logs", .appCache),
         ]
-        // Every default root except Archives (which is searched) needs a provider.
-        for root in ScanConfiguration.defaultRoots(home: home) where root.lastPathComponent != "Archives" {
+        // Every default root needs a provider, except the ones that are searched.
+        for root in ScanConfiguration.defaultRoots(home: home)
+            where !["Archives", "extensions"].contains(root.lastPathComponent) {
             XCTAssertNotNil(RootProviders.match(for: root), root.path)
         }
         // Toolchains are listed for review, never moved.
-        for path in ["Library/Android/sdk", ".pub-cache", ".rustup"] {
+        for path in ["Library/Android/sdk", ".pub-cache", ".rustup", "Library/Logs"] {
             XCTAssertFalse(RootProviders.isMoveable(home.appendingPathComponent(path)), path)
         }
         for (path, category) in cases {

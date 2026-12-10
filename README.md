@@ -15,9 +15,11 @@ archives, or restores a file.
 - Scans global developer caches and Xcode/container data by default; project folders
   are opt-in via `--root`
 - Detects `node_modules`, `Pods`, `target`, `build`, `dist`, `.next`, `.turbo`,
-  `.parcel-cache`, `.nuxt`, `.xcarchive` bundles, Xcode `DerivedData`, package
-  caches, simulator data, device support, and container data (Docker, OrbStack,
-  Colima, Lima)
+  `.parcel-cache`, `.nuxt`, `.build`, `.gradle`, Python `.venv`/`venv`,
+  `.xcarchive` bundles, Xcode `DerivedData`, package caches, AI tool caches,
+  app logs, old VS Code and Cursor extension versions, AI agent git worktrees,
+  simulator data, device support, and container data (Docker, OrbStack, Colima,
+  Lima)
 - Groups findings under their repository (a directory with a `.git` child)
 - Reports each finding's path, category, evidence, and **estimated** allocated size
 - Shows how long ago build folders were last worked on, and can filter by age
@@ -98,8 +100,9 @@ project-purge --version-shelf [--json]
   Xcode `DerivedData`, `Archives`, device support (iOS, watchOS, tvOS,
   visionOS), CoreSimulator `Devices`, Android SDK and emulators, Docker,
   OrbStack, Colima and Lima data, pnpm/npm/Yarn/Bun/Cargo/SwiftPM/CocoaPods/
-  Gradle/Maven/Go/pip/Dart caches, Homebrew and Playwright downloads, Rust
-  toolchains, and `~/.cache`. Missing default roots are skipped silently. A
+  Gradle/Maven/Go/pip/Dart/NuGet caches, Homebrew and Playwright downloads, Rust
+  toolchains, Claude, Codex and OpenCode caches, `~/Library/Logs`, old VS Code
+  and Cursor extension versions, and `~/.cache`. Missing default roots are skipped silently. A
   default root macOS will not let it read is reported but does not block cleaning
   other findings; OrbStack data may need Full Disk Access.
 - `--root PATH` is repeatable and **exclusive**: when present, only those roots
@@ -130,17 +133,23 @@ not accepted.
   are marked.
 - `--clean` prints the same plan and refuses without `--yes`. On a TTY it also
   requires typing `yes`. On a non-TTY, `--yes` is the confirmation.
-- Only build folders (for example `node_modules`, `target`), package caches and
-  `~/Library/Developer/Xcode/DerivedData` may be moved in this build. It is
+- Only build folders (for example `node_modules`, `target`), package caches, AI
+  tool caches, old editor extension versions and
+  `~/Library/Developer/Xcode/DerivedData` may be moved in this build. DerivedData is
   plan-only while Xcode or `xcodebuild` is running, and any other folder named
   `DerivedData` is always plan-only. Archives, simulator data, device
-  support, and container data are plan-only. Toolchain/config homes that
+  support, container data, app logs, and AI agent worktrees (`.claude/worktrees`,
+  which can hold uncommitted work) are plan-only. Toolchain/config homes that
   share the cache category (`~/.cargo`, `~/.m2/repository`, `~/.cache`,
   `~/.rustup`, `~/.pub-cache`, the Android SDK) are also plan-only because they
   can hold binaries and credentials, not just caches.
 - A folder named `build`, `dist` or `target` is plan-only unless a project file
   (`package.json`, `Cargo.toml`, `pom.xml`, `build.gradle`, `pyproject.toml`,
-  `CMakeLists.txt` and similar) sits beside it.
+  `CMakeLists.txt` and similar) sits beside it. The same goes for `.build`
+  (needs `Package.swift`), `.gradle` (needs a Gradle build file) and `.venv` or
+  `venv` (needs `requirements.txt`, `pyproject.toml`, `setup.py` or `Pipfile`).
+- Old editor extensions are only the versions VS Code or Cursor listed in their
+  own `.obsolete` file. Installed extensions are never listed.
 - A finding that is a git repository, or sits inside one, is plan-only if git
   tracks any file in it (for example a committed `dist/` in a GitHub Action, or
   committed `Pods/`). If git cannot be run or fails, the move is refused too.
