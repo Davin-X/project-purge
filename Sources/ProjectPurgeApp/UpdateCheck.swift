@@ -1,61 +1,49 @@
 import AppKit
 
-/// The app is built from a local clone, so "is there an update" means
-/// "does GitHub's main have commits this build lacks". Uses the user's own git login.
+/// Asks GitHub for the latest release, only when the user chooses the menu item.
 enum UpdateCheck: Equatable {
     case current
-    case behind(Int)
+    case available(String)
     case failed
 
-    /// `source` and `commit` are written into Info.plist by scripts/build-app.sh.
-    static func run(source: String, commit: String) -> UpdateCheck {
-        guard git(["fetch", "--quiet", "origin", "main"], in: source) != nil,
-              let output = git(["rev-list", "--count", "\(commit)..FETCH_HEAD"], in: source),
-              let count = Int(output) else { return .failed }
-        return count == 0 ? .current : .behind(count)
-    }
+    private static let api = URL(string: "https://api.github.com/repos/Davin-X/project-purge/releases/latest")!
+    /// Fixed address, so nothing in the response decides what gets opened.
+    private static let downloadPage = URL(string: "https://github.com/Davin-X/project-purge/releases/latest")!
 
-    private static func git(_ arguments: [String], in folder: String) -> String? {
-        let process = Process()
-        let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        // Give up on a stalled connection or a password prompt instead of waiting forever.
-        process.arguments = ["-C", folder, "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=20"] + arguments
-        process.environment = ProcessInfo.processInfo.environment.merging(["GIT_TERMINAL_PROMPT": "0"]) { _, new in new }
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return nil }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return nil }
-        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Compares a release response with the running version.
+    static func evaluate(_ data: Data, installed: String) -> UpdateCheck {
+        struct Release: Decodable { let tag_name: String }
+        guard let tag = try? JSONDecoder().decode(Release.self, from: data).tag_name else { return .failed }
+        let latest = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+        return latest.compare(installed, options: .numeric) == .orderedDescending ? .available(latest) : .current
     }
 
     @MainActor
     static func showAlert() async {
-        let source = Bundle.main.object(forInfoDictionaryKey: "SourceFolder") as? String ?? ""
-        let commit = Bundle.main.object(forInfoDictionaryKey: "SourceCommit") as? String ?? ""
-        let result = source.isEmpty || commit.isEmpty
-            ? .failed
-            : await Task.detached { run(source: source, commit: commit) }.value
-        let command = "cd '\(source.replacingOccurrences(of: "'", with: "'\\''"))' && ./scripts/update-app.sh"
+        let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        var result = UpdateCheck.failed
+        let request = URLRequest(url: api, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        if let (data, response) = try? await URLSession.shared.data(for: request),
+           (response as? HTTPURLResponse)?.statusCode == 200 {
+            result = evaluate(data, installed: installed)
+        }
 
         let alert = NSAlert()
         switch result {
         case .current:
             alert.messageText = "Project Purge is up to date"
-        case .behind(let count):
-            alert.messageText = "An update is available"
-            alert.informativeText = "\(count) new \(count == 1 ? "change" : "changes"). Quit Project Purge, then run this in Terminal:\n\n\(command)"
-            alert.addButton(withTitle: "Copy Command")
+            alert.informativeText = "You have version \(installed)."
+        case .available(let latest):
+            alert.messageText = "Version \(latest) is available"
+            alert.informativeText = "You have version \(installed). Download the new installer, quit Project Purge, then drag the new copy to Applications."
+            alert.addButton(withTitle: "Download")
             alert.addButton(withTitle: "Later")
         case .failed:
             alert.messageText = "Could not check for updates"
-            alert.informativeText = "Check your internet connection and that the folder the app was built from is still there. A copy built with scripts/build-app.sh is needed."
+            alert.informativeText = "Check your internet connection and try again."
         }
-        if alert.runModal() == .alertFirstButtonReturn, case .behind = result {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(command, forType: .string)
+        if alert.runModal() == .alertFirstButtonReturn, case .available = result {
+            NSWorkspace.shared.open(downloadPage)
         }
     }
 }
