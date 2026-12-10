@@ -326,17 +326,21 @@ private struct SidebarView: View {
 
     var body: some View {
         List(selection: selection) {
-            Section("Categories") {
+            Section {
                 row("All findings", count: model.items.count, icon: "square.stack")
                     .tag("all")
-                // Show every category so the sidebar spells out what the app covers;
-                // empty ones show "—".
+                // Show every category so the sidebar spells out what the app covers.
                 ForEach(PurgeCategory.allCases, id: \.self) { category in
                     row(category.rawValue,
                         count: model.items.filter { $0.category == category }.count,
                         icon: category.icon)
                         .tag(category.rawValue)
                 }
+            } header: {
+                Text("Categories")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
             }
         }
         .listStyle(.sidebar)
@@ -357,9 +361,9 @@ private struct SidebarView: View {
     private func row(_ title: String, count: Int, icon: String) -> some View {
         Label {
             HStack {
-                Text(title)
+                Text(title).foregroundStyle(.primary)
                 Spacer()
-                Text(count == 0 ? "—" : "\(count)")
+                Text("\(count)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
