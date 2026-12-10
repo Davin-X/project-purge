@@ -14,5 +14,6 @@ let package = Package(
         .executableTarget(name: "project-purge", dependencies: ["ProjectPurgeCore"]),
         .executableTarget(name: "ProjectPurgeApp", dependencies: ["ProjectPurgeCore"]),
         .testTarget(name: "ProjectPurgeCoreTests", dependencies: ["ProjectPurgeCore"]),
+        .testTarget(name: "ProjectPurgeAppTests", dependencies: ["ProjectPurgeApp", "ProjectPurgeCore"]),
     ]
 )
