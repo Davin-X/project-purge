@@ -40,6 +40,9 @@ struct ProjectPurgeApp: App {
         }
         .windowToolbarStyle(.unifiedCompact)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { Task { await UpdateCheck.showAlert() } }
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Scan Again") { model.scan() }
                     .keyboardShortcut("r", modifiers: [.command])

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Gets the latest code, rebuilds "Project Purge.app" and opens it.
+# Gets the latest code, rebuilds "Project Purge.app", updates the copy in
+# /Applications if there is one, and opens it.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -11,4 +12,12 @@ fi
 
 git pull --ff-only
 ./scripts/build-app.sh
-open ".build/app/Project Purge.app"
+app=".build/app/Project Purge.app"
+installed="/Applications/Project Purge.app"
+if [ -d "$installed" ]; then
+    # Removed first so files dropped from the new build do not linger.
+    rm -rf "$installed"
+    ditto "$app" "$installed"
+    app="$installed"
+fi
+open "$app"

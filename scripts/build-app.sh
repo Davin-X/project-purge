@@ -34,6 +34,10 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
+# For "Check for Updates": where this build came from. plutil handles any characters in the path.
+plutil -insert SourceFolder -string "$PWD" "$APP/Contents/Info.plist"
+plutil -insert SourceCommit -string "$(git rev-parse HEAD 2>/dev/null || true)" "$APP/Contents/Info.plist"
+
 codesign --force --sign - "$APP"
 codesign --verify "$APP"
 echo "Built $APP"
