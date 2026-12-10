@@ -76,11 +76,13 @@ swift run ProjectPurgeApp   # GUI: browse findings, move selected ones to the Tr
 
 The SwiftUI app in `Sources/ProjectPurgeApp` is a real SwiftPM target. It scans
 the default roots plus any project folders added with **File › Add Project
-Folder…** (or in Settings), shows findings with evidence, age, and scan warnings,
-and labels all sizes as estimates. The Age menu shows any age, at least 1 month,
-3 months, or 6 months; changing it deselects findings it hides. **Move to Trash…**
-asks for confirmation, then runs the same checks as `--clean` (fresh rescan,
-plan-only items refused) before moving the selected findings to the Trash.
+Folder…** (or in Settings), shows a storage bar by category, findings with age and scan warnings (hover a
+finding for its evidence, or its **Review only** label for why it cannot move),
+and labels all sizes as estimates. The Age menu shows any age, or only findings older than
+1, 3, or 6 months. Changing the category, search, or age filter deselects
+findings it hides. **Move to Trash…** lists every selected path and size for
+confirmation, then runs the same checks as `--clean` (fresh rescan,
+Review only items refused) before moving the selected findings to the Trash.
 
 ## CLI
 

@@ -223,8 +223,15 @@ public enum CleanupEngine {
     /// Batched `isMoveable` for a whole scan: one `git ls-files` per repository
     /// instead of one per finding. Returns the identities that may move.
     public static func moveableIDs(_ items: [PurgeItem]) -> Set<FindingIdentity> {
+        Set(items.map(\.id)).subtracting(moveBlocks(items).keys)
+    }
+
+    /// Why each plan-only finding cannot be moved. Findings not listed can be.
+    public static func moveBlocks(_ items: [PurgeItem]) -> [FindingIdentity: String] {
         var git = GitTrackedFiles()
-        return Set(items.filter { moveBlock($0, git: &git) == nil }.map(\.id))
+        var blocks: [FindingIdentity: String] = [:]
+        for item in items { blocks[item.id] = moveBlock(item, git: &git) }
+        return blocks
     }
 
     /// A refusal result. Every planned item is reported as blocked and no mover
