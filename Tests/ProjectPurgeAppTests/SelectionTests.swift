@@ -11,6 +11,32 @@ final class SelectionTests: XCTestCase {
         XCTAssertFalse(AppModel.isOnHomeDisk("/no/such/path"))
     }
 
+    func testReportSaysHowMuchMoved() {
+        func result(_ path: String, _ outcome: CleanupOutcome) -> CleanupResultItem {
+            CleanupResultItem(path: path, category: .buildFolder, outcome: outcome,
+                              message: "x", trashedPath: nil)
+        }
+        let report = AppModel.report(
+            CleanupResult(schemaVersion: 1, results: [result("/a", .moved), result("/b", .failed)], issues: [], cancelled: false),
+            bytes: ["/a": 2_000_000, "/b": 9_000_000])
+        XCTAssertTrue(report.contains("Moved 1 item (about 2 MB)"), report)  // failed bytes not counted
+        let none = AppModel.report(
+            CleanupResult(schemaVersion: 1, results: [result("/b", .failed)], issues: [], cancelled: false), bytes: [:])
+        XCTAssertTrue(none.hasPrefix("Nothing was moved."), none)
+    }
+
+    /// Fails if core rewords a message and raw command-line text reaches the app again.
+    func testScanNotesArePlain() {
+        for message in ["Root is a symlink; pass its target with --root to scan it.",
+                        "No scan roots exist. Pass --root PATH to scan a directory.",
+                        "Root is inside another scan root; skipped to avoid double counting.",
+                        "Could not read directory: RAW", "Could not read file metadata.",
+                        "Could not enumerate directory.", "Project folder does not exist."] {
+            let note = AppModel.plainNote(ScanIssue(path: "/p", message: message))
+            XCTAssertFalse(note.contains(message) || note.contains("--root") || note.contains("RAW"), note)
+        }
+    }
+
     /// A selected item that a filter hides could be trashed unnoticed.
     func testEveryFilterDeselectsHiddenItems() {
         let item = PurgeItem(identity: FindingIdentity(canonicalPath: "/p/node_modules"),

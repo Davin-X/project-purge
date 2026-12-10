@@ -212,6 +212,46 @@ final class CleanupTests: XCTestCase {
         }
     }
 
+    func testDerivedDataMovesOnlyWhileXcodeIsClosed() throws {
+        try withTemporaryDirectory { root in
+            let derived = root.appendingPathComponent("Library/Developer/Xcode/DerivedData")
+            try writeFile(derived.appendingPathComponent("a.o"))
+            let plan = CleanupEngine.makePlan(selections: [derived.path], configuration: configuration(derived))
+            XCTAssertEqual(plan.items.first?.item.category, .xcodeCache)
+            XCTAssertTrue(CleanupEngine.executionIssues(for: plan, xcodeRunning: { false }).isEmpty)
+            XCTAssertFalse(CleanupEngine.executionIssues(for: plan, xcodeRunning: { true }).isEmpty)
+
+            // Xcode opened after the plan was made: the last check before the move still refuses.
+            let mover = RecordingMover()
+            let blocked = CleanupEngine.execute(plan: plan, configuration: configuration(derived),
+                                                mover: mover, xcodeRunning: { true })
+            XCTAssertEqual(blocked.failures, 1)
+            XCTAssertTrue(mover.trashed.isEmpty)
+
+            // Xcode opened while the folder was being measured.
+            var checks = 0
+            let late = CleanupEngine.execute(plan: plan, configuration: configuration(derived),
+                                             mover: mover, xcodeRunning: { checks += 1; return checks > 1 })
+            XCTAssertEqual(late.failures, 1)
+            XCTAssertTrue(mover.trashed.isEmpty)
+
+            let moved = CleanupEngine.execute(plan: plan, configuration: configuration(derived),
+                                              mover: mover, xcodeRunning: { false })
+            XCTAssertEqual(moved.moved, 1)
+        }
+    }
+
+    /// A project's own folder that happens to be called DerivedData may hold real data.
+    func testOtherDerivedDataFolderIsPlanOnly() throws {
+        try withTemporaryDirectory { root in
+            let derived = root.appendingPathComponent("study/DerivedData")
+            try writeFile(derived.appendingPathComponent("results.csv"))
+            let plan = CleanupEngine.makePlan(selections: [derived.path], configuration: configuration(root))
+            XCTAssertEqual(plan.items.count, 1)
+            XCTAssertFalse(CleanupEngine.executionIssues(for: plan, xcodeRunning: { false }).isEmpty)
+        }
+    }
+
     func testExecuteAbortsWhenIdentityChanged() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("target")

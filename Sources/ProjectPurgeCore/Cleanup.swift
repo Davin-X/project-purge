@@ -95,8 +95,23 @@ public struct FileManagerTrashMover: TrashMoving {
 public enum CleanupEngine {
     /// Categories this build is allowed to move. Everything else stays plan-only.
     public static let cleanableCategories: Set<PurgeCategory> = [
-        .buildFolder, .packageCache
+        .buildFolder, .packageCache, .xcodeCache
     ]
+
+    private static let xcodeRunningReason =
+        "Xcode or xcodebuild is running, so DerivedData is plan-only until you quit it and scan again"
+
+    /// True while Xcode or a terminal build may be writing DerivedData.
+    public static func isXcodeRunning() -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        process.arguments = ["-x", "Xcode|xcodebuild"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return true }
+        process.waitUntilExit()
+        return process.terminationStatus != 1  // 1 is "no match"; anything else fails closed
+    }
 
     public static func makePlan(selections: [String],
                                 configuration: ScanConfiguration) -> CleanupPlan {
@@ -202,11 +217,12 @@ public enum CleanupEngine {
     }
 
     /// Issues that block a `--clean` run before any move happens.
-    public static func executionIssues(for plan: CleanupPlan) -> [ScanIssue] {
+    public static func executionIssues(for plan: CleanupPlan,
+                                       xcodeRunning: () -> Bool = isXcodeRunning) -> [ScanIssue] {
         var issues = plan.issues
         var git = GitTrackedFiles()
         for entry in plan.items {
-            if let reason = moveBlock(entry.item, git: &git) {
+            if let reason = moveBlock(entry.item, git: &git, xcodeRunning: xcodeRunning) {
                 issues.append(ScanIssue(
                     path: entry.item.path,
                     message: "\(reason); nothing was moved."
@@ -230,10 +246,11 @@ public enum CleanupEngine {
     }
 
     /// Why each plan-only finding cannot be moved. Findings not listed can be.
-    public static func moveBlocks(_ items: [PurgeItem]) -> [FindingIdentity: String] {
+    public static func moveBlocks(_ items: [PurgeItem],
+                                  xcodeRunning: () -> Bool = isXcodeRunning) -> [FindingIdentity: String] {
         var git = GitTrackedFiles()
         var blocks: [FindingIdentity: String] = [:]
-        for item in items { blocks[item.id] = moveBlock(item, git: &git) }
+        for item in items { blocks[item.id] = moveBlock(item, git: &git, xcodeRunning: xcodeRunning) }
         return blocks
     }
 
@@ -257,7 +274,8 @@ public enum CleanupEngine {
 
     public static func execute(plan: CleanupPlan,
                                configuration: ScanConfiguration,
-                               mover: TrashMoving = FileManagerTrashMover()) -> CleanupResult {
+                               mover: TrashMoving = FileManagerTrashMover(),
+                               xcodeRunning: () -> Bool = isXcodeRunning) -> CleanupResult {
         guard plan.issues.isEmpty else {
             return blocked(plan: plan, issues: plan.issues)
         }
@@ -269,7 +287,7 @@ public enum CleanupEngine {
         items: for entry in plan.items {
             if configuration.isCancelled?() ?? false { cancelled = true; break }
 
-            if let reason = moveBlock(entry.item, git: &git) {
+            if let reason = moveBlock(entry.item, git: &git, xcodeRunning: xcodeRunning) {
                 results.append(CleanupResultItem(
                     path: entry.item.path, category: entry.item.category,
                     outcome: .failed,
@@ -294,6 +312,16 @@ public enum CleanupEngine {
             }
 
             if configuration.isCancelled?() ?? false { cancelled = true; break }
+
+            // Measuring a large folder takes a while; Xcode may have started since the check above.
+            if entry.item.category == .xcodeCache, xcodeRunning() {
+                results.append(CleanupResultItem(
+                    path: entry.item.path, category: entry.item.category,
+                    outcome: .failed, message: "\(xcodeRunningReason); nothing was moved.",
+                    trashedPath: nil
+                ))
+                continue
+            }
 
             do {
                 let trashed = try mover.trash(URL(fileURLWithPath: entry.item.path))
@@ -324,9 +352,14 @@ public enum CleanupEngine {
         case failed(String)
     }
 
-    private static func moveBlock(_ item: PurgeItem, git: inout GitTrackedFiles) -> String? {
+    private static func moveBlock(_ item: PurgeItem, git: inout GitTrackedFiles,
+                                  xcodeRunning: () -> Bool = isXcodeRunning) -> String? {
         guard cleanableCategories.contains(item.category) else {
             return "\(item.category.rawValue) is plan-only in this build"
+        }
+        // Any folder can be named DerivedData; only the one at Xcode's own location is known to be a cache.
+        if item.category == .xcodeCache, RootProviders.match(for: URL(fileURLWithPath: item.path)) == nil {
+            return "Only Xcode's own DerivedData folder can be moved, so this one is plan-only"
         }
         guard RootProviders.isMoveable(URL(fileURLWithPath: item.path)) else {
             return "This path is a toolchain or config home, plan-only in this build"
@@ -343,6 +376,9 @@ public enum CleanupEngine {
                 return "This path holds files tracked by git (or git could not check), plan-only"
             }
             directory.deleteLastPathComponent()
+        }
+        if item.category == .xcodeCache, xcodeRunning() {
+            return xcodeRunningReason
         }
         return nil
     }
