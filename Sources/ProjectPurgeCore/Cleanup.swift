@@ -321,6 +321,9 @@ public enum CleanupEngine {
         guard RootProviders.isMoveable(URL(fileURLWithPath: item.path)) else {
             return "This path is a toolchain or config home, plan-only in this build"
         }
+        if item.category == .buildFolder, ProjectMarkers.isMissing(for: canonicalPath(item.path)) {
+            return "No project file (package.json, Cargo.toml, ...) beside this folder, plan-only"
+        }
         // Check the folder and every parent, not just item.project: the folder can
         // be a repository itself, or the scan root can sit inside one.
         var directory = URL(fileURLWithPath: canonicalPath(item.path))

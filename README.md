@@ -115,8 +115,11 @@ not accepted.
 - Only `.buildFolder` (for example `node_modules`, `target`) and `.packageCache`
   findings may be moved in this build. Xcode caches, archives, simulator data,
   device support, and Docker data are plan-only. Toolchain/config homes that
-  share the cache category (`~/.cargo`, `~/.m2/repository`) are also plan-only
-  because they hold binaries and credentials, not just caches.
+  share the cache category (`~/.cargo`, `~/.m2/repository`, `~/.cache`) are also
+  plan-only because they can hold binaries and credentials, not just caches.
+- A folder named `build`, `dist` or `target` is plan-only unless a project file
+  (`package.json`, `Cargo.toml`, `pom.xml`, `build.gradle`, `pyproject.toml`,
+  `CMakeLists.txt` and similar) sits beside it.
 - A finding that is a git repository, or sits inside one, is plan-only if git
   tracks any file in it (for example a committed `dist/` in a GitHub Action, or
   committed `Pods/`). If git cannot be run or fails, the move is refused too.

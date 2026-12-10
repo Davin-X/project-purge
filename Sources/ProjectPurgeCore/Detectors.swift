@@ -30,6 +30,27 @@ public struct DefaultDetector: Sendable {
     }
 }
 
+/// `build`, `dist` and `target` are ordinary folder names, so they only count
+/// as disposable when a project file sits beside them.
+// shortcut: fixed marker list, other layouts (e.g. Xcode `build/`) stay plan-only until added.
+enum ProjectMarkers {
+    private static let ambiguousNames: Set<String> = ["build", "dist", "target"]
+    private static let files = [
+        "package.json", "Cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts",
+        "settings.gradle", "settings.gradle.kts", "build.sbt", "pyproject.toml",
+        "setup.py", "setup.cfg", "pubspec.yaml", "CMakeLists.txt",
+    ]
+
+    static func isMissing(for path: String) -> Bool {
+        let url = URL(fileURLWithPath: path)
+        guard ambiguousNames.contains(url.lastPathComponent) else { return false }
+        let parent = url.deletingLastPathComponent()
+        return !files.contains {
+            FileManager.default.fileExists(atPath: parent.appendingPathComponent($0).path)
+        }
+    }
+}
+
 /// Maps a configured root to the single finding bucket it represents, if any.
 public enum RootProviders {
     private struct Provider {
@@ -82,7 +103,8 @@ public enum RootProviders {
               category: .packageCache, evidence: "Cargo home",
               isMoveable: false),
         .init(pathSuffix: "/.cache",
-              category: .packageCache, evidence: "User cache folder"),
+              category: .packageCache, evidence: "User cache folder",
+              isMoveable: false),
     ]
 
     private static func provider(for url: URL) -> Provider? {
