@@ -85,20 +85,6 @@ func applyAppearance(_ value: String) {
     }
 }
 
-private struct SettingsButton: View {
-    var body: some View {
-        if #available(macOS 14, *) {
-            SettingsLink { Label("Settings", systemImage: "gearshape") }
-                .help("Settings (⌘,)")
-        } else {
-            Button {
-                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-            } label: { Label("Settings", systemImage: "gearshape") }
-            .help("Settings (⌘,)")
-        }
-    }
-}
-
 private struct SettingsView: View {
     @ObservedObject var model: AppModel
     @AppStorage("appearance") private var appearance = "system"
@@ -704,12 +690,6 @@ private struct MainView: View {
         .tint(.purgeAccent)
         .navigationTitle("Project Purge")
         .searchable(text: $model.search, placement: .toolbar, prompt: "Search by name or path")
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Spacer()
-                SettingsButton()
-            }
-        }
         .sheet(isPresented: $model.confirmingTrash) { TrashConfirmationView(model: model) }
         .alert("Move to Trash", isPresented: Binding(
             get: { model.cleanupReport != nil },
