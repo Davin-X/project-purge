@@ -17,7 +17,7 @@ A macOS app and command-line tool for build folders, package caches and Xcode da
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/app-light.jpg">
-  <img src="docs/images/app-dark.jpg" width="800" alt="Project Purge showing 44 GB reclaimable, a storage bar by category, and build folders and caches listed with their sizes">
+  <img src="docs/images/app-dark.jpg" width="800" alt="Project Purge showing 41.72 GB reclaimable, a storage bar by category, a sidebar of categories, and caches and build folders grouped by project with their sizes">
 </picture>
 
 <sub>Shown with demo data.</sub>
@@ -97,15 +97,17 @@ one there, and opens the app.
 1. **Scan.** Default developer folders are scanned. Add your own with
    **File › Add Project Folder…** or in Settings.
 2. **Review.** See a storage bar by category and how full your disk is. Filter by
-   category, search, age, or movable and review-only. Hover a finding for its
+   category in the sidebar, search (⌘F), age, or movable and review-only. Sort by
+   name, size or date, and collapse a project's group. Hover a finding for its
    evidence, or its **Review only** label to learn why it can't move.
-3. **Select.** Tick items, tick a whole project folder, or use Select All.
+3. **Select.** Tick items, tick a whole project folder, or use Select All. After
+   clicking a row, the arrow keys move, Space ticks and ⌘A selects all.
    Changing a filter deselects whatever it hides.
 4. **Move to Trash…** Confirm the list of paths and sizes. Project Purge rescans
    and checks everything again before moving it.
 
 The Age menu offers any age, 1, 3 or 6 months, or a custom number of days,
-months or years. You can cancel a running scan, switch theme from the top bar,
+months or years. You can cancel a running scan, pick a theme in Settings (⌘,),
 and copy a look-only Terminal command for some review-only items. All sizes are
 estimates.
 
