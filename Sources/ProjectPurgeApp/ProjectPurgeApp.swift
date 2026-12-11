@@ -339,6 +339,38 @@ final class AppModel: ObservableObject {
     @Published var sortAscending = false
     /// Group ids the user folded away; their items stay selected.
     @Published var collapsedGroups = Set<String>()
+    /// The clicked row the keyboard acts on, and the window it is in.
+    @Published var cursor: FindingIdentity?
+    weak var listWindow: NSWindow?
+
+    /// Rows on screen, in order; keys must never act on a filtered or folded-away item.
+    var rowIDs: [FindingIdentity] {
+        visibleGroups.filter { !collapsedGroups.contains($0.id) }.flatMap(\.items).map(\.id)
+    }
+
+    /// ↑/↓ move the cursor row, Space toggles it, ⌘A selects all. False passes the key on.
+    func handleListKey(_ event: NSEvent) -> Bool {
+        // Not while typing in search, nor in a sheet, popover or other window, where the list is out of sight.
+        guard let id = cursor, let window = event.window, window === listWindow, window.attachedSheet == nil,
+              !confirmingTrash, !(window.firstResponder is NSText) else { return false }
+        let rows = rowIDs
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock])
+        switch (event.keyCode, mods) {
+        case (125, []), (126, []):  // down, up
+            guard !rows.isEmpty else { return false }
+            let index = rows.firstIndex(of: id)
+            cursor = rows[event.keyCode == 126 ? max((index ?? 1) - 1, 0) : min((index ?? -1) + 1, rows.count - 1)]
+        case (49, []):  // space
+            guard rows.contains(id), moveableIDs.contains(id) else { return true }
+            if selectedIDs.contains(id) { selectedIDs.remove(id) } else { selectedIDs.insert(id) }
+        case (_, .command) where event.charactersIgnoringModifiers == "a":
+            guard !isScanning && !isCleaning else { return false }
+            selectedIDs = selectableIDs
+        default:
+            return false
+        }
+        return true
+    }
 
     /// Picks a column, or flips the direction when it is already picked.
     func sort(by key: SortKey) {
@@ -1106,14 +1138,10 @@ private struct Spinner: View {
 private struct ItemListView: View {
     let items: [PurgeItem]
     @ObservedObject var model: AppModel
-    @FocusState private var listFocused: Bool
-    /// The row the keyboard acts on: arrows move it, Space toggles it.
-    @State private var cursor: FindingIdentity?
+    @State private var keyMonitor: Any?
 
     var body: some View {
         let groups = model.visibleGroups
-        // Rows on screen, in order; Space must never toggle a filtered or folded-away item.
-        let rowIDs = groups.filter { !model.collapsedGroups.contains($0.id) }.flatMap(\.items).map(\.id)
         VStack(spacing: 0) {
             if !items.isEmpty {
                 HStack(spacing: 12) {
@@ -1124,7 +1152,7 @@ private struct ItemListView: View {
                     Color.clear.frame(width: 56, height: 1)  // the two row buttons
                 }
                 .padding(.leading, 98)
-                .padding(.trailing, 34)
+                .padding(.trailing, 22)
                 .padding(.bottom, 6)
             }
             ScrollViewReader { proxy in
@@ -1149,38 +1177,23 @@ private struct ItemListView: View {
                     }
                     .padding(.horizontal, 20)
                     .padding(.bottom, 20)
-                    // Like the sidebar: one focusable list, arrow keys move the cursor row.
-                    .focusable()
-                    .noFocusRing()
-                    .focused($listFocused)
-                    .onMoveCommand { direction in
-                        guard !rowIDs.isEmpty, direction == .up || direction == .down else { return }
-                        let index = cursor.flatMap(rowIDs.firstIndex(of:))
-                        let next = direction == .up ? max((index ?? 1) - 1, 0) : min((index ?? -1) + 1, rowIDs.count - 1)
-                        cursor = rowIDs[next]
-                        proxy.scrollTo(rowIDs[next])
-                    }
+                }
+                .onChange(of: model.cursor) { id in
+                    if let id { proxy.scrollTo(id) }
                 }
             }
         }
-        .background {
-            // onKeyPress needs macOS 14. Only while the list has focus, so the search field keeps Space and ⌘A.
-            if listFocused {
-                Group {
-                    Button("Select All") { model.selectedIDs = model.selectableIDs }
-                        .keyboardShortcut("a", modifiers: .command)
-                        .disabled(model.isScanning || model.isCleaning)
-                    Button("Toggle") {
-                        guard let id = cursor, rowIDs.contains(id), model.moveableIDs.contains(id) else { return }
-                        if model.selectedIDs.contains(id) { model.selectedIDs.remove(id) } else { model.selectedIDs.insert(id) }
-                    }
-                    .keyboardShortcut(.space, modifiers: [])
-                }
-                .opacity(0)
-                .frame(width: 0, height: 0)
-                .accessibilityHidden(true)
+        // Clicks do not focus a .focusable() view on macOS 13, so read the keys directly.
+        .onAppear {
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [model] in
+                model.handleListKey($0) ? nil : $0
             }
         }
+        .onDisappear {
+            if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+            keyMonitor = nil
+        }
+        .onChange(of: model.category) { _ in model.cursor = nil }  // back in the sidebar
     }
 
     private func heading(_ title: String, _ key: SortKey) -> some View {
@@ -1254,11 +1267,12 @@ private struct ItemListView: View {
             if !collapsed {
                 VStack(spacing: 0) {
                     ForEach(group.items) { item in
-                        ItemRow(model: model, item: item, isCursor: listFocused && cursor == item.id)
+                        ItemRow(model: model, item: item, isCursor: model.cursor == item.id)
                             .id(item.id)
+                            .contentShape(Rectangle())
                             .simultaneousGesture(TapGesture().onEnded {
-                                cursor = item.id
-                                listFocused = true
+                                model.cursor = item.id
+                                model.listWindow = NSApp.keyWindow
                             })
                         if item.id != group.items.last?.id {
                             Divider().padding(.leading, 80)
