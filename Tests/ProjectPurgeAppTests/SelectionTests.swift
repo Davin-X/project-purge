@@ -66,6 +66,29 @@ final class SelectionTests: XCTestCase {
         XCTAssertEqual(groups["/p/apps/web"]?.title, "web")
     }
 
+    func testSortOrdersRowsAndKeepsGroupsBySize() {
+        func item(_ path: String, _ bytes: UInt64, _ age: Double?) -> PurgeItem {
+            PurgeItem(identity: FindingIdentity(canonicalPath: path), name: (path as NSString).lastPathComponent,
+                      path: path, category: .buildFolder, estimatedAllocatedBytes: bytes, detail: "",
+                      lastModified: age.map { Date(timeIntervalSince1970: $0) })
+        }
+        let model = AppModel()
+        model.items = [item("/p/b", 5, 100), item("/p/a", 9, nil), item("/p/c", 1, 300), item("/q/x", 20, 1)]
+        func names() -> [String] { model.visibleGroups.first { $0.id == "/p" }!.items.map(\.name) }
+        XCTAssertEqual(names(), ["a", "b", "c"])  // default: size, biggest first
+        model.sort(by: .name)
+        XCTAssertEqual(names(), ["a", "b", "c"])
+        model.sort(by: .name)
+        XCTAssertEqual(names(), ["c", "b", "a"])
+        model.sort(by: .modified)
+        XCTAssertEqual(names(), ["c", "b", "a"])  // newest first, unknown date last
+        model.sort(by: .modified)
+        XCTAssertEqual(names(), ["b", "c", "a"])  // unknown date still last
+        XCTAssertEqual(model.visibleGroups.map(\.id), ["/q", "/p"])  // groups stay by total
+        XCTAssertEqual(Set(PurgeCategory.sidebarOrder.compactMap { $0 }), Set(PurgeCategory.allCases))
+        XCTAssertEqual(PurgeCategory.sidebarOrder.count, PurgeCategory.allCases.count + 1)
+    }
+
     func testReviewCommandQuotesPaths() {
         let worktree = PurgeItem(identity: FindingIdentity(canonicalPath: "/p/x"), name: "x",
                                  path: "/p/it's; rm -rf ~", category: .agentWorktree,

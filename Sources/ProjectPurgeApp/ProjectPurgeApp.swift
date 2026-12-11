@@ -202,6 +202,8 @@ enum AgeUnit: String, CaseIterable, Identifiable {
     }
 }
 
+enum SortKey { case name, modified, size }
+
 enum MoveFilter: String, CaseIterable, Identifiable {
     case all = "All"
     case movable = "Can be moved"
@@ -332,6 +334,35 @@ final class AppModel: ObservableObject {
 
     private static let cacheRoots = ScanConfiguration.defaultRoots().map(\.path)
 
+    /// Row order inside each group; groups stay biggest first.
+    @Published var sortKey = SortKey.size
+    @Published var sortAscending = false
+    /// Group ids the user folded away; their items stay selected.
+    @Published var collapsedGroups = Set<String>()
+
+    /// Picks a column, or flips the direction when it is already picked.
+    func sort(by key: SortKey) {
+        if sortKey == key { sortAscending.toggle() } else { sortKey = key; sortAscending = key == .name }
+    }
+
+    /// Unknown dates go last either way; ties fall back to the path so rows never jump.
+    private func inSortOrder(_ a: PurgeItem, _ b: PurgeItem) -> Bool {
+        let order: ComparisonResult
+        switch sortKey {
+        case .name: order = a.name.localizedStandardCompare(b.name)
+        case .size: order = a.estimatedAllocatedBytes == b.estimatedAllocatedBytes ? .orderedSame
+            : a.estimatedAllocatedBytes < b.estimatedAllocatedBytes ? .orderedAscending : .orderedDescending
+        case .modified:
+            switch (a.lastModified, b.lastModified) {
+            case let (x?, y?): order = x.compare(y)
+            case (nil, nil): order = .orderedSame
+            case (nil, _): return false
+            case (_, nil): return true
+            }
+        }
+        return order == .orderedSame ? a.path < b.path : (order == .orderedAscending) == sortAscending
+    }
+
     /// Visible findings grouped by owning project, biggest group first.
     var visibleGroups: [ItemGroup] {
         let grouped = Dictionary(grouping: visibleItems) { item -> String in
@@ -347,11 +378,7 @@ final class AppModel: ObservableObject {
                 title: project?.name ?? (root.isEmpty ? "Global caches" : (root as NSString).lastPathComponent),
                 icon: root.isEmpty ? "globe" : "folder",
                 root: root.isEmpty ? nil : root,
-                items: groupItems.sorted {
-                    $0.estimatedAllocatedBytes != $1.estimatedAllocatedBytes
-                        ? $0.estimatedAllocatedBytes > $1.estimatedAllocatedBytes
-                        : $0.path < $1.path
-                },
+                items: groupItems.sorted(by: inSortOrder),
                 totalBytes: groupItems.reduce(0) { $0 + $1.estimatedAllocatedBytes }
             )
         }.sorted {
@@ -777,10 +804,19 @@ private struct SidebarView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 2) {
-                row("All findings", category: nil, number: 1)
-                ForEach(Array(PurgeCategory.allCases.enumerated()), id: \.element) { index, category in
-                    row(category.rawValue, category: category, number: index + 2)
+            VStack(alignment: .leading, spacing: 2) {
+                row("All findings", category: nil)
+                ForEach(PurgeCategory.sidebarSections, id: \.title) { section in
+                    Text(section.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 8)
+                        .padding(.top, 12)
+                        .padding(.bottom, 2)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(section.categories, id: \.self) { category in
+                        row(category.rawValue, category: category)
+                    }
                 }
             }
             .padding(10)
@@ -788,7 +824,7 @@ private struct SidebarView: View {
             .focusable()
             .noFocusRing()
             .onMoveCommand { direction in
-                let all: [PurgeCategory?] = [nil] + PurgeCategory.allCases
+                let all = PurgeCategory.sidebarOrder
                 guard let index = all.firstIndex(of: model.category) else { return }
                 if direction == .up && index > 0 { model.category = all[index - 1] }
                 if direction == .down && index < all.count - 1 { model.category = all[index + 1] }
@@ -798,7 +834,8 @@ private struct SidebarView: View {
         .navigationSplitViewColumnWidth(min: 190, ideal: 200, max: 200)
     }
 
-    private func row(_ title: String, category: PurgeCategory?, number: Int) -> some View {
+    private func row(_ title: String, category: PurgeCategory?) -> some View {
+        let number = PurgeCategory.sidebarOrder.firstIndex(of: category)! + 1
         let isSelected = model.category == category
         let count = category.map { wanted in model.items.filter { $0.category == wanted }.count }
             ?? model.items.count
@@ -1069,72 +1106,167 @@ private struct Spinner: View {
 private struct ItemListView: View {
     let items: [PurgeItem]
     @ObservedObject var model: AppModel
+    @FocusState private var listFocused: Bool
+    /// The row the keyboard acts on: arrows move it, Space toggles it.
+    @State private var cursor: FindingIdentity?
 
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 16) {
-                if items.isEmpty && model.isScanning {
-                    VStack(spacing: 14) {
-                        Spinner(size: 40)
-                        Text("Scanning… \(model.scanFound) found")
-                            .font(.headline)
-                            .monospacedDigit()
-                    }
-                    .padding(.top, 90)
-                } else if items.isEmpty {
-                    EmptyStateView(filtered: !model.items.isEmpty, model: model)
-                        .padding(.top, 90)
-                } else {
-                    ForEach(model.visibleGroups) { group in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 8) {
-                                let selectable = model.selectableIDs(in: group)
-                                // One binding per item, so a partly selected group shows the mixed dash.
-                                Toggle(sources: group.items.map(\.id).filter(selectable.contains).map { id in Binding(
-                                    get: { model.selectedIDs.contains(id) },
-                                    set: { on in
-                                        if on { model.selectedIDs.insert(id) } else { model.selectedIDs.remove(id) }
-                                    }
-                                ) }, isOn: \.self) { EmptyView() }
-                                .toggleStyle(.checkbox)
-                                .labelsHidden()
-                                .accessibilityLabel("Select all in \(group.title)")
-                                .help("Select everything in \(group.title) that can be moved to the Trash")
-                                .disabled(selectable.isEmpty || model.isScanning || model.isCleaning)
-                                Image(systemName: group.icon)
-                                    .foregroundStyle(.secondary)
-                                Text(group.title)
+        let groups = model.visibleGroups
+        // Rows on screen, in order; Space must never toggle a filtered or folded-away item.
+        let rowIDs = groups.filter { !model.collapsedGroups.contains($0.id) }.flatMap(\.items).map(\.id)
+        VStack(spacing: 0) {
+            if !items.isEmpty {
+                HStack(spacing: 12) {
+                    heading("Name", .name)
+                    Spacer()
+                    heading("Modified", .modified).frame(width: 150, alignment: .trailing)
+                    heading("Size", .size).frame(width: 80, alignment: .trailing)
+                    Color.clear.frame(width: 56, height: 1)  // the two row buttons
+                }
+                .padding(.leading, 98)
+                .padding(.trailing, 34)
+                .padding(.bottom, 6)
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 16) {
+                        if items.isEmpty && model.isScanning {
+                            VStack(spacing: 14) {
+                                Spinner(size: 40)
+                                Text("Scanning… \(model.scanFound) found")
                                     .font(.headline)
-                                if let root = group.root {
-                                    Text((root as NSString).abbreviatingWithTildeInPath)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                        .help(root)
-                                }
-                                Spacer()
-                                Text(AppModel.size(group.totalBytes))
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
                                     .monospacedDigit()
                             }
-                            .padding(.horizontal, 12)
-                            VStack(spacing: 0) {
-                                ForEach(group.items) { item in
-                                    ItemRow(model: model, item: item)
-                                    if item.id != group.items.last?.id {
-                                        Divider().padding(.leading, 80)
-                                    }
-                                }
+                            .padding(.top, 90)
+                        } else if items.isEmpty {
+                            EmptyStateView(filtered: !model.items.isEmpty, model: model)
+                                .padding(.top, 90)
+                        } else {
+                            ForEach(groups) { group in
+                                groupView(group)
                             }
-                            .card()
                         }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 20)
+                    // Like the sidebar: one focusable list, arrow keys move the cursor row.
+                    .focusable()
+                    .noFocusRing()
+                    .focused($listFocused)
+                    .onMoveCommand { direction in
+                        guard !rowIDs.isEmpty, direction == .up || direction == .down else { return }
+                        let index = cursor.flatMap(rowIDs.firstIndex(of:))
+                        let next = direction == .up ? max((index ?? 1) - 1, 0) : min((index ?? -1) + 1, rowIDs.count - 1)
+                        cursor = rowIDs[next]
+                        proxy.scrollTo(rowIDs[next])
                     }
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 20)
+        }
+        .background {
+            // onKeyPress needs macOS 14. Only while the list has focus, so the search field keeps Space and ⌘A.
+            if listFocused {
+                Group {
+                    Button("Select All") { model.selectedIDs = model.selectableIDs }
+                        .keyboardShortcut("a", modifiers: .command)
+                        .disabled(model.isScanning || model.isCleaning)
+                    Button("Toggle") {
+                        guard let id = cursor, rowIDs.contains(id), model.moveableIDs.contains(id) else { return }
+                        if model.selectedIDs.contains(id) { model.selectedIDs.remove(id) } else { model.selectedIDs.insert(id) }
+                    }
+                    .keyboardShortcut(.space, modifiers: [])
+                }
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private func heading(_ title: String, _ key: SortKey) -> some View {
+        let active = model.sortKey == key
+        return Button { model.sort(by: key) } label: {
+            HStack(spacing: 3) {
+                Text(title)
+                if active {
+                    Image(systemName: model.sortAscending ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                }
+            }
+            .font(.caption.weight(active ? .semibold : .regular))
+            .foregroundStyle(active ? Color.primary : Color.secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Sort by \(title)")
+        .accessibilityValue(active ? (model.sortAscending ? "ascending" : "descending") : "")
+        .help(active ? "Reverse the order" : "Sort by \(title.lowercased())")
+    }
+
+    private func groupView(_ group: ItemGroup) -> some View {
+        let collapsed = model.collapsedGroups.contains(group.id)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button {
+                    if collapsed { model.collapsedGroups.remove(group.id) } else { model.collapsedGroups.insert(group.id) }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(collapsed ? 0 : 90))
+                        .frame(width: 12)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("\(collapsed ? "Expand" : "Collapse") \(group.title)")
+                let selectable = model.selectableIDs(in: group)
+                // One binding per item, so a partly selected group shows the mixed dash.
+                Toggle(sources: group.items.map(\.id).filter(selectable.contains).map { id in Binding(
+                    get: { model.selectedIDs.contains(id) },
+                    set: { on in
+                        if on { model.selectedIDs.insert(id) } else { model.selectedIDs.remove(id) }
+                    }
+                ) }, isOn: \.self) { EmptyView() }
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                .accessibilityLabel("Select all in \(group.title)")
+                .help("Select everything in \(group.title) that can be moved to the Trash")
+                .disabled(selectable.isEmpty || model.isScanning || model.isCleaning)
+                Image(systemName: group.icon)
+                    .foregroundStyle(.secondary)
+                Text(group.title)
+                    .font(.headline)
+                if let root = group.root {
+                    Text((root as NSString).abbreviatingWithTildeInPath)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(root)
+                }
+                Spacer()
+                Text(AppModel.size(group.totalBytes))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 12)
+            if !collapsed {
+                VStack(spacing: 0) {
+                    ForEach(group.items) { item in
+                        ItemRow(model: model, item: item, isCursor: listFocused && cursor == item.id)
+                            .id(item.id)
+                            .simultaneousGesture(TapGesture().onEnded {
+                                cursor = item.id
+                                listFocused = true
+                            })
+                        if item.id != group.items.last?.id {
+                            Divider().padding(.leading, 80)
+                        }
+                    }
+                }
+                .card()
+            }
         }
     }
 }
@@ -1142,6 +1274,7 @@ private struct ItemListView: View {
 private struct ItemRow: View {
     @ObservedObject var model: AppModel
     let item: PurgeItem
+    var isCursor = false
     @State private var hovering = false
 
     private var isSelected: Bool { model.selectedIDs.contains(item.id) }
@@ -1199,12 +1332,11 @@ private struct ItemRow: View {
 
             Spacer()
 
-            if let age = item.ageDescription {
-                Text(age)
-                    .font(.caption)
-                    .foregroundStyle(.primary.opacity(0.7))
-                    .lineLimit(1)
-            }
+            Text(item.ageDescription ?? "")
+                .font(.caption)
+                .foregroundStyle(.primary.opacity(0.7))
+                .lineLimit(1)
+                .frame(width: 150, alignment: .trailing)
 
             Text(item.size)
                 .font(.system(size: 14, weight: .semibold))
@@ -1265,6 +1397,9 @@ private struct ItemRow: View {
         .background(isSelected ? Color.purgeAccent.opacity(0.08) : hovering ? Color.primary.opacity(0.03) : Color.clear)
         .overlay(alignment: .leading) {
             if isSelected { Color.purgeAccent.frame(width: 3) }
+        }
+        .overlay {
+            if isCursor { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.purgeAccent, lineWidth: 2).padding(2) }
         }
         .onHover { hovering = $0 }
         .contextMenu {
@@ -1352,6 +1487,13 @@ private struct ActionBarView: View {
 }
 
 extension PurgeCategory {
+    static let sidebarSections: [(title: String, categories: [PurgeCategory])] = [
+        ("Development", [.buildFolder, .packageCache, .agentWorktree, .oldExtension]),
+        ("System", [.xcodeCache, .xcodeArchive, .simulatorData, .deviceSupport, .containerData, .appCache]),
+    ]
+    /// Sidebar rows top to bottom, "All findings" first: the ⌘1–⌘9 and arrow-key order.
+    static let sidebarOrder: [PurgeCategory?] = [nil] + sidebarSections.flatMap(\.categories)
+
     var icon: String {
         switch self {
         case .buildFolder: "hammer"
