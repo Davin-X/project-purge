@@ -53,6 +53,19 @@ final class SelectionTests: XCTestCase {
         XCTAssertEqual(all, [shown.id])
     }
 
+    func testOnlyKnownCacheLocationsGroupAsGlobal() {
+        func item(_ path: String) -> PurgeItem {
+            PurgeItem(identity: FindingIdentity(canonicalPath: path), name: (path as NSString).lastPathComponent,
+                      path: path, category: .packageCache, estimatedAllocatedBytes: 1, detail: "")
+        }
+        let cache = FileManager.default.homeDirectoryForCurrentUser.path + "/Library/Developer/Xcode/DerivedData/App-abc"
+        let model = AppModel()
+        model.items = [item(cache), item("/p/apps/web/node_modules")]
+        let groups = Dictionary(uniqueKeysWithValues: model.visibleGroups.map { ($0.id, $0) })
+        XCTAssertEqual(groups["global"]?.items.map(\.path), [cache])
+        XCTAssertEqual(groups["/p/apps/web"]?.title, "web")
+    }
+
     func testReviewCommandQuotesPaths() {
         let worktree = PurgeItem(identity: FindingIdentity(canonicalPath: "/p/x"), name: "x",
                                  path: "/p/it's; rm -rf ~", category: .agentWorktree,

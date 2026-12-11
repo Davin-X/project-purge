@@ -299,7 +299,8 @@ final class AppModel: ObservableObject {
         moveFilter = .all
     }
 
-    func cancelScan() { scanCancel.cancel() }
+    func cancelScan() { rescanQueued = false; scanCancel.cancel() }
+    private var rescanQueued = false
 
     var selectedItems: [PurgeItem] {
         items.filter { selectedIDs.contains($0.id) }
@@ -332,16 +333,23 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private static let cacheRoots = ScanConfiguration.defaultRoots().map(\.path)
+
     /// Visible findings grouped by owning project, biggest group first.
     var visibleGroups: [ItemGroup] {
-        let grouped = Dictionary(grouping: visibleItems) { $0.project?.root ?? "" }
+        let grouped = Dictionary(grouping: visibleItems) { item -> String in
+            if let root = item.project?.root { return root }
+            // Only the known cache locations are shared; anything else belongs to the folder holding it.
+            return Self.cacheRoots.contains { item.path == $0 || item.path.hasPrefix($0 + "/") }
+                ? "" : (item.path as NSString).deletingLastPathComponent
+        }
         return grouped.map { root, groupItems in
             let project = groupItems.first?.project
             return ItemGroup(
                 id: root.isEmpty ? "global" : root,
-                title: project?.name ?? "Global caches",
-                icon: project == nil ? "globe" : "folder",
-                root: project?.root,
+                title: project?.name ?? (root.isEmpty ? "Global caches" : (root as NSString).lastPathComponent),
+                icon: root.isEmpty ? "globe" : "folder",
+                root: root.isEmpty ? nil : root,
                 items: groupItems.sorted {
                     $0.estimatedAllocatedBytes != $1.estimatedAllocatedBytes
                         ? $0.estimatedAllocatedBytes > $1.estimatedAllocatedBytes
@@ -503,7 +511,9 @@ final class AppModel: ObservableObject {
     }
 
     func scan() {
-        guard !isScanning, !isCleaning else { return }
+        guard !isCleaning else { return }
+        // Folders changed mid-scan: stop the stale scan and run once more when it ends.
+        if isScanning { rescanQueued = true; scanCancel.cancel(); return }
         isScanning = true
         detailID = nil
         showingIssues = false
@@ -543,6 +553,7 @@ final class AppModel: ObservableObject {
                 self?.selectedIDs.formIntersection(moveable)
                 self?.deselectHidden()
                 self?.isScanning = false
+                if self?.rescanQueued == true { self?.rescanQueued = false; self?.scan() }
             }
         }
     }
@@ -575,7 +586,7 @@ extension Color {
     /// Text on an accent fill.
     static let purgeOnAccent = Color(nsColor: .themed(light: 0xFFFFFF, dark: 0x04201C))
     static let purgeBackground = Color(nsColor: .themed(light: 0xF4F7F6, dark: 0x111615))
-    static let purgeSurface = Color(nsColor: .themed(light: 0xFFFFFF, dark: 0x1A2120))
+    static let purgeSurface = Color(nsColor: .themed(light: 0xFFFFFF, dark: 0x1E2726))
 }
 
 private extension View {
@@ -666,8 +677,9 @@ private struct TrashConfirmationView: View {
             }
             .frame(height: 220)
             Text("About \(model.estimatedSelectedSize) will move to the Trash. "
-                 + "Tools rebuild these folders when needed, which can take time and network. "
-                 + "You can put items back from the Trash until you empty it.")
+                 + "You can put these items back until you empty the Trash."
+                 + (items.contains { $0.name == ".venv" || $0.name == "venv" }
+                    ? " Packages installed by hand in a virtual environment may need reinstalling." : ""))
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -796,7 +808,8 @@ private struct SidebarView: View {
             HStack(spacing: 9) {
                 Image(systemName: category?.icon ?? "square.stack.fill")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(category == nil ? Color.purgeOnAccent : Color.white)
+                    // White is too faint on the orange, lime and yellow tiles.
+                    .foregroundStyle(category == nil ? Color.purgeOnAccent : Color.black.opacity(0.78))
                     .frame(width: 22, height: 22)
                     .background(category?.color ?? Color.purgeAccent,
                                 in: RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -839,10 +852,10 @@ private struct ReclaimRing: View {
         let usedEnd = Double(used) / Double(max(total, 1))
         let freedStart = Double(used - freed) / Double(max(total, 1))
         ZStack {
-            Circle().stroke(Color.primary.opacity(0.07), lineWidth: 11)
+            Circle().stroke(Color.primary.opacity(0.12), lineWidth: 11)
             Circle()
                 .trim(from: 0, to: freedStart)
-                .stroke(Color.primary.opacity(0.28), style: StrokeStyle(lineWidth: 11, lineCap: .butt))
+                .stroke(Color.primary.opacity(0.42), style: StrokeStyle(lineWidth: 11, lineCap: .butt))
                 .rotationEffect(.degrees(-90))
             Circle()
                 .trim(from: freedStart, to: usedEnd)
@@ -855,7 +868,7 @@ private struct ReclaimRing: View {
                     .minimumScaleFactor(0.7)
                     .lineLimit(1)
                 // Space comes back only after the Trash is emptied.
-                Text(freed > 0 ? "once emptied" : "free")
+                Text(freed > 0 ? "free after emptying Trash" : "free")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -980,6 +993,9 @@ private struct StorageBarView: View {
         // One category needs no breakdown.
         if parts.count > 1 && total > 0 {
             VStack(alignment: .leading, spacing: 6) {
+                Text("All findings by category")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
                 GeometryReader { geometry in
                     HStack(spacing: 2) {
                         ForEach(parts, id: \.category) { part in
@@ -989,6 +1005,7 @@ private struct StorageBarView: View {
                         }
                     }
                 }
+                .saturation(0.8)  // keeps the chart quieter than the reclaimable figure
                 .frame(height: 10)
                 .clipShape(Capsule())
                 .accessibilityHidden(true)  // the legend says the same in text
@@ -1183,6 +1200,8 @@ private struct ItemRow: View {
 
     var body: some View {
         let block = model.moveBlocks[item.id]?.replacingOccurrences(of: "plan-only", with: "review only")
+        // Tells apart rows with the same folder name for VoiceOver.
+        let place = ((item.path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
         HStack(spacing: 12) {
             Toggle("", isOn: Binding(
                 get: { model.selectedIDs.contains(item.id) },
@@ -1193,7 +1212,7 @@ private struct ItemRow: View {
             ))
             .toggleStyle(.checkbox)
             .labelsHidden()
-            .accessibilityLabel("Select \(item.name)")
+            .accessibilityLabel("Select \(item.name) in \(place)")
             .disabled(!model.moveableIDs.contains(item.id))
             .help(block ?? "Select to move to the Trash")
 
@@ -1219,10 +1238,10 @@ private struct ItemRow: View {
                     if let block {
                         Label("Review only", systemImage: "lock")
                             .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.primary.opacity(0.75))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
-                            .overlay(Capsule().stroke(Color.secondary.opacity(0.4), lineWidth: 1))
+                            .overlay(Capsule().stroke(Color.secondary.opacity(0.65), lineWidth: 1))
                             .help(block)
                             .accessibilityLabel("Review only. \(block)")
                     }
@@ -1264,7 +1283,7 @@ private struct ItemRow: View {
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
-            .accessibilityLabel("Show \(item.name) in Finder")
+            .accessibilityLabel("Show \(item.name) in \(place) in Finder")
             .help("Show in Finder")
 
             Button { model.detailID = item.id } label: {
@@ -1272,7 +1291,7 @@ private struct ItemRow: View {
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
-            .accessibilityLabel("Details for \(item.name)")
+            .accessibilityLabel("Details for \(item.name) in \(place)")
             .help("Show item details")
             .popover(isPresented: Binding(
                 get: { model.detailID == item.id },
@@ -1318,18 +1337,26 @@ private struct EmptyStateView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
+        let incomplete = !filtered && (model.wasCancelled || !model.issues.isEmpty || !model.limitsHit.isEmpty)
         VStack(spacing: 12) {
-            Image(systemName: filtered ? "line.3.horizontal.decrease.circle" : "checkmark.circle")
+            Image(systemName: filtered ? "line.3.horizontal.decrease.circle"
+                  : incomplete ? "exclamationmark.triangle" : "checkmark.circle")
                 .font(.system(size: 44))
-                .foregroundStyle(filtered ? Color.secondary : Color.purgeAccent)
+                .foregroundStyle(filtered ? Color.secondary : incomplete ? Color.orange : Color.purgeAccent)
                 .accessibilityHidden(true)
-            Text(filtered ? "No matches" : "No findings")
+            Text(filtered ? "No matches" : incomplete ? "Scan incomplete" : "No findings")
                 .font(.title3.bold())
             Text(filtered ? "Nothing matches the current filters."
-                          : "Project Purge did not find developer artifacts.")
+                 : model.wasCancelled ? "The scan was cancelled before it finished."
+                 : !model.limitsHit.isEmpty ? "The scan stopped at a size limit, so findings may be missing."
+                 : incomplete ? "Some folders could not be read, so findings may be missing."
+                 : "Project Purge did not find developer artifacts.")
                 .foregroundStyle(.secondary)
             if filtered {
                 Button("Clear Filters") { model.clearFilters() }
+            }
+            if incomplete {
+                Button("Scan Again") { model.scan() }
             }
             // Build folders live in projects, which are only scanned once the user adds them.
             if model.projectFolders.isEmpty && (model.category == nil || model.category == .buildFolder) {
