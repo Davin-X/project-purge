@@ -17,7 +17,7 @@ A macOS app and command-line tool for build folders, package caches and Xcode da
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/app-light.jpg">
-  <img src="docs/images/app-dark.jpg" width="800" alt="Project Purge showing 44 GB reclaimable, a storage bar by category, and build folders and caches listed with their sizes">
+  <img src="docs/images/app-dark.jpg" width="800" alt="Project Purge showing 41.72 GB reclaimable, a storage bar by category, a sidebar of categories, and caches and build folders grouped by project with their sizes">
 </picture>
 
 <sub>Shown with demo data.</sub>
