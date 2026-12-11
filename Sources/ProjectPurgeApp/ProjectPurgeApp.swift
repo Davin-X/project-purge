@@ -16,8 +16,6 @@ struct ProjectPurgeApp: App {
         guard window.title == "Project Purge" else { return }
         // Top bar across the whole window; without this the sidebar runs up under it.
         if window.styleMask.contains(.fullSizeContentView) { window.styleMask.remove(.fullSizeContentView) }
-        // The name is already in the menu bar. The title itself stays for the Window menu.
-        if window.titleVisibility != .hidden { window.titleVisibility = .hidden }
         // The toolbar's sidebar divider no longer lines up with the sidebar, so drop it.
         if let toolbar = window.toolbar,
            let divider = toolbar.items.firstIndex(where: { $0 is NSTrackingSeparatorToolbarItem }) {
@@ -76,23 +74,6 @@ func applyAppearance(_ value: String) {
     case "light": NSAppearance(named: .aqua)
     case "dark": NSAppearance(named: .darkAqua)
     default: nil
-    }
-}
-
-/// One click per theme: Light, Dark, System.
-private struct ThemeButton: View {
-    @AppStorage("appearance") private var appearance = "system"
-
-    var body: some View {
-        let next = appearance == "light" ? "dark" : appearance == "dark" ? "system" : "light"
-        Button {
-            appearance = next
-            applyAppearance(next)
-        } label: {
-            Label("Theme: \(appearance.capitalized). Switch to \(next.capitalized)",
-                  systemImage: appearance == "light" ? "sun.max" : appearance == "dark" ? "moon" : "display")
-        }
-        .help("Theme: \(appearance.capitalized). Click for \(next.capitalized)")
     }
 }
 
@@ -167,7 +148,8 @@ private struct SettingsView: View {
             }
 
             Section("About") {
-                Label("Nothing leaves this Mac", systemImage: "lock.shield")
+                Label("Scans and cleanup stay on this Mac. Only Check for Updates… contacts GitHub.",
+                      systemImage: "lock.shield")
                 Link("Project Purge on GitHub",
                      destination: URL(string: "https://github.com/Davin-X/project-purge")!)
             }
@@ -654,10 +636,10 @@ private struct MainView: View {
         }
         .tint(.purgeAccent)
         .navigationTitle("Project Purge")
+        .searchable(text: $model.search, placement: .toolbar, prompt: "Search by name or path")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Spacer()
-                ThemeButton()
                 SettingsButton()
             }
         }
@@ -821,14 +803,6 @@ private struct SidebarView: View {
                 if direction == .down && index < all.count - 1 { model.category = all[index + 1] }
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            Label("Nothing leaves this Mac", systemImage: "lock.shield")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-        }
         // macOS opens the sidebar at its maximum and ignores the ideal width, so the maximum is the default.
         .navigationSplitViewColumnWidth(min: 190, ideal: 200, max: 200)
     }
@@ -935,10 +909,15 @@ private struct HeaderView: View {
                 .help("Scan again (⌘R)")
             }
         }
-            HStack(alignment: .top, spacing: 48) {
+            HStack(alignment: .lastTextBaseline, spacing: 48) {
                 if !visible.isEmpty {
                     metric(AppModel.size(movable), label: "Reclaimable (est.)", accent: true)
                         .help("Estimated size of the findings that can be moved to the Trash")
+                }
+                if !visible.isEmpty {
+                    metric(AppModel.size(visible.reduce(0) { $0 + $1.estimatedAllocatedBytes }),
+                           label: "Total detected", accent: false)
+                        .help("Estimated size of every finding shown, review-only ones included")
                 }
                 if let disk = model.disk {
                     // Space comes back only after the Trash is emptied.
@@ -966,7 +945,7 @@ private struct HeaderView: View {
     private func metric(_ value: String, label: String, accent: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value)
-                .font(.system(size: 28, weight: .semibold, design: .rounded))
+                .font(.system(size: accent ? 32 : 22, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(accent ? Color.purgeAccent : Color.primary)
                 .contentTransition(.numericText())
@@ -1017,10 +996,6 @@ private struct StorageBarView: View {
                         }
                         .accessibilityElement(children: .combine)
                     }
-                    Spacer()
-                    Text("\(AppModel.size(total)) in all findings")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
                 }
                 .font(.callout)
                 .lineLimit(1)
@@ -1035,27 +1010,6 @@ private struct FilterBarView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                TextField("Search by name or path", text: $model.search)
-                    .textFieldStyle(.plain)
-                    .accessibilityLabel("Search artifacts")
-                if !model.search.isEmpty {
-                    Button { model.search = "" } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear search")
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Color.purgeSurface)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 1))
-            .frame(maxWidth: 230)
             let selectable = model.selectableIDs
             let allSelected = !selectable.isEmpty && selectable.isSubset(of: model.selectedIDs)
             Button(allSelected ? "Deselect All" : "Select All") {
@@ -1144,13 +1098,13 @@ private struct ItemListView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 8) {
                                 let selectable = model.selectableIDs(in: group)
-                                Toggle("", isOn: Binding(
-                                    get: { !selectable.isEmpty && selectable.isSubset(of: model.selectedIDs) },
+                                // One binding per item, so a partly selected group shows the mixed dash.
+                                Toggle(sources: group.items.map(\.id).filter(selectable.contains).map { id in Binding(
+                                    get: { model.selectedIDs.contains(id) },
                                     set: { on in
-                                        if on { model.selectedIDs.formUnion(selectable) }
-                                        else { model.selectedIDs.subtract(selectable) }
+                                        if on { model.selectedIDs.insert(id) } else { model.selectedIDs.remove(id) }
                                     }
-                                ))
+                                ) }, isOn: \.self) { EmptyView() }
                                 .toggleStyle(.checkbox)
                                 .labelsHidden()
                                 .accessibilityLabel("Select all in \(group.title)")
