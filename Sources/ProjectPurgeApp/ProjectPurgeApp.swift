@@ -53,6 +53,14 @@ struct ProjectPurgeApp: App {
                 Button("Add Project Folder…") { model.addProjectFolders() }
                     .keyboardShortcut("o", modifiers: [.command])
             }
+            CommandGroup(after: .pasteboard) {
+                // .searchable has no ⌘F on macOS 13, and searchFocused needs macOS 15.
+                Button("Find…") {
+                    (NSApp.keyWindow?.toolbar?.items.first { $0 is NSSearchToolbarItem } as? NSSearchToolbarItem)?
+                        .beginSearchInteraction()
+                }
+                .keyboardShortcut("f", modifiers: .command)
+            }
             SidebarCommands()
             CommandGroup(replacing: .help) {
                 Button("Project Purge on GitHub") {
@@ -766,30 +774,13 @@ private extension View {
 
 private struct SidebarView: View {
     @ObservedObject var model: AppModel
-    @State private var showingMore = false
-
-    private func isShown(_ category: PurgeCategory) -> Bool {
-        model.items.isEmpty || model.category == category || model.items.contains { $0.category == category }
-    }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 2) {
                 row("All findings", category: nil, number: 1)
                 ForEach(Array(PurgeCategory.allCases.enumerated()), id: \.element) { index, category in
-                    if isShown(category) { row(category.rawValue, category: category, number: index + 2) }
-                }
-                // Empty categories stay one click away, so the sidebar still spells out what the app covers.
-                if PurgeCategory.allCases.contains(where: { !isShown($0) }) {
-                    DisclosureGroup(isExpanded: $showingMore) {
-                        ForEach(Array(PurgeCategory.allCases.enumerated()), id: \.element) { index, category in
-                            if !isShown(category) { row(category.rawValue, category: category, number: index + 2) }
-                        }
-                    } label: {
-                        Text("More").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.top, 8)
+                    row(category.rawValue, category: category, number: index + 2)
                 }
             }
             .padding(10)
@@ -797,7 +788,7 @@ private struct SidebarView: View {
             .focusable()
             .noFocusRing()
             .onMoveCommand { direction in
-                let all: [PurgeCategory?] = [nil] + PurgeCategory.allCases.filter { showingMore || isShown($0) }
+                let all: [PurgeCategory?] = [nil] + PurgeCategory.allCases
                 guard let index = all.firstIndex(of: model.category) else { return }
                 if direction == .up && index > 0 { model.category = all[index - 1] }
                 if direction == .down && index < all.count - 1 { model.category = all[index + 1] }
