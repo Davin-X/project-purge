@@ -593,19 +593,25 @@ private extension NSColor {
 extension Color {
     init(hex: Int) { self.init(nsColor: .hex(hex)) }
 
-    static let purgeAccent = Color(nsColor: .themed(light: 0x0B7A6B, dark: 0x3DDBC4))
+    static let purgeAccent = Color(nsColor: .themed(light: 0x087F68, dark: 0x45D6B5))
     /// Text on an accent fill.
     static let purgeOnAccent = Color(nsColor: .themed(light: 0xFFFFFF, dark: 0x04201C))
-    static let purgeBackground = Color(nsColor: .themed(light: 0xF4F7F6, dark: 0x111615))
-    static let purgeSurface = Color(nsColor: .themed(light: 0xFFFFFF, dark: 0x1E2726))
+    static let purgeBackground = Color(nsColor: .themed(light: 0xF5F5F7, dark: 0x141416))
+    static let purgeSurface = Color(nsColor: .themed(light: 0xFFFFFF, dark: 0x1E1E21))
 }
 
 private extension View {
-    func card() -> some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        return background(Color.purgeSurface)
+    func card() -> some View { modifier(Card()) }
+}
+
+private struct Card: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        content.background(Color.purgeSurface)
             .clipShape(shape)
-            .overlay(shape.stroke(Color.primary.opacity(0.09), lineWidth: 1))
+            .overlay(shape.stroke(Color.primary.opacity(contrast == .increased ? 0.3 : 0.08), lineWidth: 1))
     }
 }
 
@@ -778,14 +784,30 @@ private extension View {
 
 private struct SidebarView: View {
     @ObservedObject var model: AppModel
+    @State private var showingMore = false
+
+    private func isShown(_ category: PurgeCategory) -> Bool {
+        model.items.isEmpty || model.category == category || model.items.contains { $0.category == category }
+    }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 2) {
                 row("All findings", category: nil, number: 1)
-                // Show every category so the sidebar spells out what the app covers.
                 ForEach(Array(PurgeCategory.allCases.enumerated()), id: \.element) { index, category in
-                    row(category.rawValue, category: category, number: index + 2)
+                    if isShown(category) { row(category.rawValue, category: category, number: index + 2) }
+                }
+                // Empty categories stay one click away, so the sidebar still spells out what the app covers.
+                if PurgeCategory.allCases.contains(where: { !isShown($0) }) {
+                    DisclosureGroup(isExpanded: $showingMore) {
+                        ForEach(Array(PurgeCategory.allCases.enumerated()), id: \.element) { index, category in
+                            if !isShown(category) { row(category.rawValue, category: category, number: index + 2) }
+                        }
+                    } label: {
+                        Text("More").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.top, 8)
                 }
             }
             .padding(10)
@@ -793,7 +815,7 @@ private struct SidebarView: View {
             .focusable()
             .noFocusRing()
             .onMoveCommand { direction in
-                let all: [PurgeCategory?] = [nil] + PurgeCategory.allCases.map { $0 }
+                let all: [PurgeCategory?] = [nil] + PurgeCategory.allCases.filter { showingMore || isShown($0) }
                 guard let index = all.firstIndex(of: model.category) else { return }
                 if direction == .up && index > 0 { model.category = all[index - 1] }
                 if direction == .down && index < all.count - 1 { model.category = all[index + 1] }
@@ -818,13 +840,10 @@ private struct SidebarView: View {
         return Button { model.category = category } label: {
             HStack(spacing: 9) {
                 Image(systemName: category?.icon ?? "square.stack.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    // White is too faint on the orange, lime and yellow tiles.
-                    .foregroundStyle(category == nil ? Color.purgeOnAccent : Color.black.opacity(0.78))
-                    .frame(width: 22, height: 22)
-                    .background(category?.color ?? Color.purgeAccent,
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .opacity(count == 0 ? 0.4 : 1)
+                    .font(.system(size: 13))
+                    .foregroundStyle(isSelected ? Color.purgeAccent : Color.secondary)
+                    .frame(width: 20)
+                    .opacity(count == 0 ? 0.5 : 1)
                     .accessibilityHidden(true)
                 Text(title)
                     .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
@@ -840,8 +859,8 @@ private struct SidebarView: View {
             }
             .padding(.horizontal, 8)
             .frame(height: 34)
-            .background(isSelected ? Color.purgeAccent.opacity(0.15) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(isSelected ? Color.primary.opacity(0.08) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -851,52 +870,9 @@ private struct SidebarView: View {
     }
 }
 
-/// The disk, with the selected findings lit up as the part that would come free.
-private struct ReclaimRing: View {
-    let total: UInt64
-    let free: UInt64
-    let selected: UInt64
-
-    var body: some View {
-        let used = total - min(free, total)
-        let freed = min(selected, used)  // findings are estimates; never exceed what is used
-        let usedEnd = Double(used) / Double(max(total, 1))
-        let freedStart = Double(used - freed) / Double(max(total, 1))
-        ZStack {
-            Circle().stroke(Color.primary.opacity(0.12), lineWidth: 11)
-            Circle()
-                .trim(from: 0, to: freedStart)
-                .stroke(Color.primary.opacity(0.42), style: StrokeStyle(lineWidth: 11, lineCap: .butt))
-                .rotationEffect(.degrees(-90))
-            Circle()
-                .trim(from: freedStart, to: usedEnd)
-                .stroke(Color.purgeAccent, style: StrokeStyle(lineWidth: 11, lineCap: .butt))
-                .rotationEffect(.degrees(-90))
-            VStack(spacing: 0) {
-                Text(AppModel.size(free + freed))
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .minimumScaleFactor(0.7)
-                    .lineLimit(1)
-                // Space comes back only after the Trash is emptied.
-                Text(freed > 0 ? "free after emptying Trash" : "free")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 9)
-        }
-        .frame(width: 96, height: 96)
-        .padding(5)
-        .animation(.spring(response: 0.45, dampingFraction: 0.8), value: selected)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(freed > 0
-            ? "About \(AppModel.size(free + freed)) free after moving the selection and emptying the Trash"
-            : "\(AppModel.size(free)) free on this disk")
-    }
-}
-
 private struct HeaderView: View {
     @ObservedObject var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var subtitle: String {
         let visible = model.visibleItems
@@ -916,39 +892,14 @@ private struct HeaderView: View {
 
     var body: some View {
         let visible = model.visibleItems
-        let total = visible.reduce(0) { $0 + $1.estimatedAllocatedBytes }
         let movable = visible.filter { model.moveableIDs.contains($0.id) }.reduce(0) { $0 + $1.estimatedAllocatedBytes }
         VStack(alignment: .leading, spacing: 16) {
-        HStack(alignment: .center, spacing: 18) {
-            if let disk = model.disk {
-                ReclaimRing(total: disk.total, free: disk.free, selected: model.estimatedHomeDiskSelectedBytes)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                if total > 0 {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(AppModel.size(movable))
-                            .font(.system(size: 44, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.purgeAccent)
-                        Text("reclaimable (est.)")
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
-                    }
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .help("Estimated size of the findings that can be moved to the Trash")
-                } else {
-                    Text(model.category?.rawValue ?? "Developer storage")
-                        .font(.title2.bold())
-                }
-                Text(subtitle)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                WarningsView(model: model)
-            }
+        HStack(spacing: 8) {
+            Text(model.category?.rawValue ?? "Storage Overview")
+                .font(.headline)
             Spacer()
             let addFolderButton = Button { model.addProjectFolders() } label: {
-                Label("Add Project Folder…", systemImage: "folder.badge.plus")
+                Label("Add Folder…", systemImage: "folder.badge.plus")
             }
             .help("Add a project folder to scan (⌘O)")
             if model.projectFolders.isEmpty {
@@ -977,60 +928,101 @@ private struct HeaderView: View {
                 Button {
                     model.scan()
                 } label: {
-                    Label("Scan Again", systemImage: "arrow.clockwise")
+                    Label("Scan", systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(.bordered)
                 .disabled(model.isCleaning)
                 .help("Scan again (⌘R)")
             }
         }
+            HStack(alignment: .top, spacing: 48) {
+                if !visible.isEmpty {
+                    metric(AppModel.size(movable), label: "Reclaimable (est.)", accent: true)
+                        .help("Estimated size of the findings that can be moved to the Trash")
+                }
+                if let disk = model.disk {
+                    // Space comes back only after the Trash is emptied.
+                    let freed = min(model.estimatedHomeDiskSelectedBytes, disk.total - min(disk.free, disk.total))
+                    metric(AppModel.size(disk.free + freed),
+                           label: freed > 0 ? "Available after emptying Trash" : "Available space", accent: false)
+                }
+            }
             StorageBarView(model: model)
+            HStack(spacing: 8) {
+                Text(subtitle)
+                Spacer()
+                WarningsView(model: model)
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
         }
-        .padding(18)
+        .padding(16)
         .card()
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 24)
         .padding(.top, 16)
-        .padding(.bottom, 14)
+        .padding(.bottom, 12)
+    }
+
+    private func metric(_ value: String, label: String, accent: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value)
+                .font(.system(size: 28, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(accent ? Color.purgeAccent : Color.primary)
+                .contentTransition(.numericText())
+                .animation(reduceMotion ? nil : .default, value: value)
+            Text(label)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
 /// Where the space is: one segment per category.
 private struct StorageBarView: View {
     @ObservedObject var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let parts = AppModel.byCategory(model.visibleItems)
         let total = parts.reduce(0) { $0 + $1.bytes }
         // One category needs no breakdown.
+        // Top three categories by size, the rest folded into Other; the sidebar lists every category.
+        let rest = parts.dropFirst(3).reduce(0) { $0 + $1.bytes }
+        let slices = parts.prefix(3).map { (title: $0.category.rawValue, color: $0.category.color, bytes: $0.bytes) }
+            + (rest > 0 ? [(title: "Other", color: Color.secondary, bytes: rest)] : [])
         if parts.count > 1 && total > 0 {
             VStack(alignment: .leading, spacing: 6) {
-                Text("All findings by category")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
                 GeometryReader { geometry in
                     HStack(spacing: 2) {
-                        ForEach(parts, id: \.category) { part in
-                            part.category.color
-                                .frame(width: max(2, (geometry.size.width - CGFloat(parts.count - 1) * 2)
-                                                  * CGFloat(part.bytes) / CGFloat(total)))
+                        ForEach(slices, id: \.title) { slice in
+                            slice.color
+                                .frame(width: max(2, (geometry.size.width - CGFloat(slices.count - 1) * 2)
+                                                  * CGFloat(slice.bytes) / CGFloat(total)))
                         }
                     }
                 }
-                .saturation(0.8)  // keeps the chart quieter than the reclaimable figure
-                .frame(height: 10)
+                .saturation(0.7)  // keeps the chart quieter than the reclaimable figure
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: total)
+                .frame(height: 6)
                 .clipShape(Capsule())
                 .accessibilityHidden(true)  // the legend says the same in text
                 HStack(spacing: 16) {
-                    ForEach(parts, id: \.category) { part in
+                    ForEach(slices, id: \.title) { slice in
                         HStack(spacing: 5) {
-                            Circle().fill(part.category.color).frame(width: 8, height: 8)
-                            Text(part.category.rawValue).foregroundStyle(.secondary)
-                            Text(AppModel.size(part.bytes)).monospacedDigit()
+                            Circle().fill(slice.color).frame(width: 8, height: 8)
+                            Text(slice.title).foregroundStyle(.secondary)
+                            Text(AppModel.size(slice.bytes)).monospacedDigit()
                         }
                         .accessibilityElement(children: .combine)
                     }
+                    Spacer()
+                    Text("\(AppModel.size(total)) in all findings")
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
                 }
-                .font(.caption)
+                .font(.callout)
                 .lineLimit(1)
             }
         }
@@ -1185,7 +1177,7 @@ private struct ItemListView: View {
                             .padding(.horizontal, 12)
                             VStack(spacing: 0) {
                                 ForEach(group.items) { item in
-                                    ItemRow(model: model, item: item, largestBytes: items.map(\.estimatedAllocatedBytes).max() ?? 0)
+                                    ItemRow(model: model, item: item)
                                     if item.id != group.items.last?.id {
                                         Divider().padding(.leading, 80)
                                     }
@@ -1205,7 +1197,7 @@ private struct ItemListView: View {
 private struct ItemRow: View {
     @ObservedObject var model: AppModel
     let item: PurgeItem
-    let largestBytes: UInt64
+    @State private var hovering = false
 
     private var isSelected: Bool { model.selectedIDs.contains(item.id) }
 
@@ -1228,11 +1220,9 @@ private struct ItemRow: View {
             .help(block ?? "Select to move to the Trash")
 
             Image(systemName: item.category.icon)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(item.category.color)
-                .frame(width: 30, height: 30)
-                .background(item.category.color.opacity(0.18),
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .font(.system(size: 14))
+                .foregroundStyle(.secondary)
+                .frame(width: 22)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -1247,13 +1237,10 @@ private struct ItemRow: View {
                             .lineLimit(1)
                     }
                     if let block {
-                        Label("Review only", systemImage: "lock")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.primary.opacity(0.75))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .overlay(Capsule().stroke(Color.secondary.opacity(0.65), lineWidth: 1))
-                            .help(block)
+                        Image(systemName: "lock.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .help("Review only: \(block)")
                             .accessibilityLabel("Review only. \(block)")
                     }
                 }
@@ -1274,18 +1261,10 @@ private struct ItemRow: View {
                     .lineLimit(1)
             }
 
-            // The bar compares this item with the largest one shown.
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(item.size)
-                    .font(.system(size: 14, weight: .semibold))
-                    .monospacedDigit()
-                Capsule()
-                    .fill(item.category.color)
-                    .frame(width: max(3, 60 * CGFloat(item.estimatedAllocatedBytes) / CGFloat(max(largestBytes, 1))),
-                           height: 3)
-                    .accessibilityHidden(true)
-            }
-            .frame(width: 80, alignment: .trailing)
+            Text(item.size)
+                .font(.system(size: 14, weight: .semibold))
+                .monospacedDigit()
+                .frame(width: 80, alignment: .trailing)
 
             Button {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
@@ -1296,6 +1275,7 @@ private struct ItemRow: View {
             .foregroundStyle(.secondary)
             .accessibilityLabel("Show \(item.name) in \(place) in Finder")
             .help("Show in Finder")
+            .opacity(hovering ? 1 : 0.3)  // dimmed, not hidden, so keyboard users still see what has focus
 
             Button { model.detailID = item.id } label: {
                 Image(systemName: "info.circle")
@@ -1304,6 +1284,7 @@ private struct ItemRow: View {
             .foregroundStyle(.secondary)
             .accessibilityLabel("Details for \(item.name) in \(place)")
             .help("Show item details")
+            .opacity(hovering || model.detailID == item.id ? 1 : 0.3)
             .popover(isPresented: Binding(
                 get: { model.detailID == item.id },
                 set: { if !$0 && model.detailID == item.id { model.detailID = nil } }
@@ -1336,9 +1317,20 @@ private struct ItemRow: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .frame(minHeight: 52)
-        .background(isSelected ? Color.purgeAccent.opacity(0.12) : Color.clear)
+        .background(isSelected ? Color.purgeAccent.opacity(0.08) : hovering ? Color.primary.opacity(0.03) : Color.clear)
         .overlay(alignment: .leading) {
             if isSelected { Color.purgeAccent.frame(width: 3) }
+        }
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("Show in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
+            }
+            Button("Copy Path") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(item.path, forType: .string)
+            }
+            Button("Show Details") { model.detailID = item.id }
         }
     }
 }
@@ -1387,14 +1379,9 @@ private struct ActionBarView: View {
                 Label("Select items to reclaim space", systemImage: "checkmark.square")
                     .foregroundStyle(.secondary)
             } else {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(model.estimatedSelectedSize)
-                        .font(.title2.weight(.bold))
-                        .monospacedDigit()
-                    Text(count == 1 ? "1 item selected, estimated" : "\(count) items selected, estimated")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                Text("\(count == 1 ? "1 item" : "\(count) items") selected · \(model.estimatedSelectedSize) (est.)")
+                    .font(.callout.weight(.medium))
+                    .monospacedDigit()
             }
             Spacer()
             if model.isCleaning {
@@ -1402,15 +1389,19 @@ private struct ActionBarView: View {
                 Text("Moving to Trash…").font(.caption).foregroundStyle(.secondary)
             }
             if count > 0 {
-                Button("Move \(model.estimatedSelectedSize) to Trash…") { model.confirmingTrash = true }
+                Button("Deselect All") { model.selectedIDs.removeAll() }
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut("a", modifiers: [.command, .shift])
+                    .help("Deselect all (⇧⌘A)")
+                Button("Move to Trash…") { model.confirmingTrash = true }
                     .buttonStyle(AccentButtonStyle())
                     .disabled(model.isCleaning || model.isScanning)
             }
         }
-        .frame(minHeight: 40)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .background(Color.purgeSurface)
+        .frame(minHeight: 28)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 8)
+        .background(.bar)
         .overlay(alignment: .top) { Color.primary.opacity(0.09).frame(height: 1) }
     }
 }
