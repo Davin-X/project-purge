@@ -140,7 +140,7 @@ private struct SettingsView: View {
                         Spacer()
                         Button {
                             model.projectFolders.removeAll { $0 == folder }
-                            model.scan()
+                            model.rescanForFolderChange()
                         } label: { Image(systemName: "minus.circle") }
                         .buttonStyle(.borderless)
                         .help("Stop scanning this folder")
@@ -275,7 +275,7 @@ final class AppModel: ObservableObject {
         let new = panel.urls.map(\.path).filter { !projectFolders.contains($0) }
         guard !new.isEmpty else { return }
         projectFolders += new
-        scan()
+        rescanForFolderChange()
     }
 
     /// Visible findings that can be moved: what "Select All" selects.
@@ -301,6 +301,13 @@ final class AppModel: ObservableObject {
 
     func cancelScan() { rescanQueued = false; scanCancel.cancel() }
     private var rescanQueued = false
+
+    /// Folders changed: a running scan covers the old set, so stop it and scan again when it ends.
+    func rescanForFolderChange() {
+        guard isScanning else { return scan() }
+        rescanQueued = true
+        scanCancel.cancel()
+    }
 
     var selectedItems: [PurgeItem] {
         items.filter { selectedIDs.contains($0.id) }
@@ -511,9 +518,7 @@ final class AppModel: ObservableObject {
     }
 
     func scan() {
-        guard !isCleaning else { return }
-        // Folders changed mid-scan: stop the stale scan and run once more when it ends.
-        if isScanning { rescanQueued = true; scanCancel.cancel(); return }
+        guard !isScanning, !isCleaning else { return }
         isScanning = true
         detailID = nil
         showingIssues = false
@@ -541,6 +546,13 @@ final class AppModel: ObservableObject {
             let issues = summary.issues + missing
             let homeDisk = Set(summary.items.filter { Self.isOnHomeDisk($0.path) }.map(\.id))
             await MainActor.run {
+                // Partial results from a scan stopped for a folder change would drop live selections.
+                if self?.rescanQueued == true {
+                    self?.rescanQueued = false
+                    self?.isScanning = false
+                    self?.scan()
+                    return
+                }
                 self?.homeDiskIDs = homeDisk
                 self?.moveableIDs = moveable
                 self?.moveBlocks = blocks
@@ -553,7 +565,6 @@ final class AppModel: ObservableObject {
                 self?.selectedIDs.formIntersection(moveable)
                 self?.deselectHidden()
                 self?.isScanning = false
-                if self?.rescanQueued == true { self?.rescanQueued = false; self?.scan() }
             }
         }
     }
@@ -1348,8 +1359,8 @@ private struct EmptyStateView: View {
                 .font(.title3.bold())
             Text(filtered ? "Nothing matches the current filters."
                  : model.wasCancelled ? "The scan was cancelled before it finished."
-                 : !model.limitsHit.isEmpty ? "The scan stopped at a size limit, so findings may be missing."
-                 : incomplete ? "Some folders could not be read, so findings may be missing."
+                 : !model.limitsHit.isEmpty ? "The scan stopped at its file limit, so findings may be missing."
+                 : incomplete ? "Some folders were skipped, so findings may be missing."
                  : "Project Purge did not find developer artifacts.")
                 .foregroundStyle(.secondary)
             if filtered {
