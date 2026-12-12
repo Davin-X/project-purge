@@ -57,9 +57,10 @@ Requires macOS 13 or later. Works on Apple Silicon and Intel.
 1. Download **ProjectPurge.dmg** from the
    [latest release](https://github.com/Davin-X/project-purge/releases/latest) and open it.
 2. Drag **Project Purge** onto **Applications**.
-3. The app is not notarized by Apple, so macOS blocks it the first time, saying
-   it can't be opened or is damaged. Remove the "downloaded from the internet"
-   flag once, in Terminal:
+3. The app is not notarized by Apple, so macOS blocks it the first time. Open it
+   once, then go to **System Settings → Privacy & Security** and click
+   **Open Anyway**. If it is still blocked or macOS says it is damaged, and you
+   downloaded it from the page above, run this in Terminal:
 
    ```sh
    xattr -dr com.apple.quarantine "/Applications/Project Purge.app"
