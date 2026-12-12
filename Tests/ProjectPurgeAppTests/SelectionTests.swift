@@ -42,7 +42,7 @@ final class SelectionTests: XCTestCase {
             PurgeItem(identity: FindingIdentity(canonicalPath: path), name: path, path: path,
                       category: category, estimatedAllocatedBytes: 1, detail: "")
         }
-        let model = AppModel()
+        let model = AppModel(autoScan: false)
         let shown = item("/p/a", .buildFolder), locked = item("/p/b", .buildFolder)
         let hidden = item("/p/c", .packageCache)
         model.items = [shown, locked, hidden]
@@ -59,7 +59,7 @@ final class SelectionTests: XCTestCase {
                       path: path, category: .packageCache, estimatedAllocatedBytes: 1, detail: "")
         }
         let cache = FileManager.default.homeDirectoryForCurrentUser.path + "/Library/Developer/Xcode/DerivedData/App-abc"
-        let model = AppModel()
+        let model = AppModel(autoScan: false)
         model.items = [item(cache), item("/p/apps/web/node_modules")]
         let groups = Dictionary(uniqueKeysWithValues: model.visibleGroups.map { ($0.id, $0) })
         XCTAssertEqual(groups["global"]?.items.map(\.path), [cache])
@@ -72,7 +72,7 @@ final class SelectionTests: XCTestCase {
                       path: path, category: .buildFolder, estimatedAllocatedBytes: bytes, detail: "",
                       lastModified: age.map { Date(timeIntervalSince1970: $0) })
         }
-        let model = AppModel()
+        let model = AppModel(autoScan: false)
         model.items = [item("/p/b", 5, 100), item("/p/a", 9, nil), item("/p/c", 1, 300), item("/q/x", 20, 1)]
         func names() -> [String] { model.visibleGroups.first { $0.id == "/p" }!.items.map(\.name) }
         XCTAssertEqual(names(), ["a", "b", "c"])  // default: size, biggest first
@@ -98,7 +98,7 @@ final class SelectionTests: XCTestCase {
     }
 
     func testCustomAge() {
-        let model = AppModel()
+        let model = AppModel(autoScan: false)
         model.ageFilter = .custom
         model.customAge = 2
         model.customAgeUnit = .years
@@ -118,7 +118,7 @@ final class SelectionTests: XCTestCase {
                              name: "node_modules", path: "/p/node_modules", category: .buildFolder,
                              estimatedAllocatedBytes: 1, detail: "")  // no date, so any age limit hides it
         // The scan that init starts cannot overwrite `items` while this test holds the main actor.
-        let model = AppModel()
+        let model = AppModel(autoScan: false)
         model.items = [item]
         let hide: [(String, () -> Void)] = [
             ("category", { model.category = .packageCache }),
@@ -136,5 +136,58 @@ final class SelectionTests: XCTestCase {
             apply()
             XCTAssertTrue(model.selectedIDs.isEmpty, "\(filter) filter kept a hidden item selected")
         }
+    }
+}
+
+extension SelectionTests {
+    func testRestoreRefusesConflictAndReplacedTrash() throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        let trash = home.appendingPathComponent(".Trash/item")
+        let destination = home.appendingPathComponent("item")
+        try fm.createDirectory(at: trash, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: home) }
+        let record = TrashRecord(CleanupResultItem(path: destination.path, category: .buildFolder,
+            outcome: .moved, message: "", trashedPath: trash.path), bytes: 100)
+        XCTAssertTrue(record.available)
+        try Data("keep".utf8).write(to: destination)
+        XCTAssertThrowsError(try record.restore(home: home))
+        XCTAssertEqual(try Data(contentsOf: destination), Data("keep".utf8))
+        try fm.removeItem(at: destination)
+        try record.restore(home: home)
+        XCTAssertFalse(record.available)
+        XCTAssertTrue(fm.fileExists(atPath: destination.path))
+        try fm.moveItem(at: destination, to: home.appendingPathComponent("other"))
+        try fm.createDirectory(at: trash, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try record.restore(home: home))
+    }
+
+    func testRecommendationsExcludeActiveAndUnknownProjects() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        try Data().write(to: root.appendingPathComponent("package.json"))
+        let path = root.appendingPathComponent("node_modules").path
+        let item = PurgeItem(identity: FindingIdentity(canonicalPath: path), name: "node_modules", path: path,
+            category: .buildFolder, estimatedAllocatedBytes: 1, detail: "", lastModified: Date(timeIntervalSince1970: 0))
+        func assessment(_ paths: [String]?) -> Activity {
+            Activity.assess([item], blocked: [:], cancelled: CancellationFlag(), paths: paths)
+        }
+        XCTAssertTrue(assessment(nil).recommended.isEmpty)
+        XCTAssertTrue(assessment([path]).active.contains(item.id))
+        XCTAssertTrue(assessment([path]).recommended.isEmpty)
+        XCTAssertTrue(assessment([]).recommended.contains(item.id))
+        let model = AppModel(autoScan: false)
+        model.items = [item]
+        model.recommended = [item.id]
+        model.moveableIDs = [item.id]
+        model.moveFilter = .recommended
+        XCTAssertEqual(model.selectableIDs, [item.id])
+        model.selectedIDs = [item.id]
+        model.moveFilter = .selected
+        XCTAssertEqual(model.visibleGroups.count, 1)
+        model.selectedIDs.removeAll()
+        XCTAssertTrue(model.visibleGroups.isEmpty)
     }
 }

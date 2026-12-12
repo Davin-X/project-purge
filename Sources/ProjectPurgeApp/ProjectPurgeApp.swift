@@ -4,7 +4,8 @@ import ProjectPurgeCore
 
 @main
 struct ProjectPurgeApp: App {
-    let model = AppModel()
+    @StateObject private var model = AppModel()
+    @AppStorage("menuBar") private var menuBar = false
 
     init() {
         // Unbundled SwiftPM executables start without a Dock icon or focus; make it a normal app.
@@ -21,11 +22,10 @@ struct ProjectPurgeApp: App {
            let divider = toolbar.items.firstIndex(where: { $0 is NSTrackingSeparatorToolbarItem }) {
             toolbar.removeItem(at: divider)
         }
-        // Without the divider, the space before the sidebar button pushes it to the middle.
-        if let toolbar = window.toolbar,
-           let toggle = toolbar.items.firstIndex(where: { $0.itemIdentifier.rawValue.hasSuffix(".toggleSidebar") }),
-           toggle > 0, toolbar.items[toggle - 1].itemIdentifier == .flexibleSpace {
-            toolbar.removeItem(at: toggle - 1)
+        // Navigational items lead the toolbar, so the sidebar button stays beside the window controls.
+        if let toggle = window.toolbar?.items.first(where: { $0.itemIdentifier == .toggleSidebar || $0.itemIdentifier.rawValue.hasSuffix(".toggleSidebar") }),
+           !toggle.isNavigational {
+            toggle.isNavigational = true
         }
     }
 
@@ -35,6 +35,7 @@ struct ProjectPurgeApp: App {
             MainView(model: model)
                 .frame(minWidth: 980, minHeight: 680)
                 .onAppear {
+                    model.updates.start()
                     applyAppearance(UserDefaults.standard.string(forKey: "appearance") ?? "system")
                 }
                 // SwiftUI restores the title and divider after its own updates, so re-apply on each one.
@@ -45,11 +46,13 @@ struct ProjectPurgeApp: App {
         .windowToolbarStyle(.unifiedCompact)
         .commands {
             CommandGroup(after: .appInfo) {
-                Button("Check for Updates…") { Task { await UpdateCheck.showAlert() } }
+                Button("Check for Updates…") { Task { await model.updates.manualCheck() } }
             }
             CommandGroup(replacing: .newItem) {
                 Button("Scan Again") { model.scan() }
                     .keyboardShortcut("r", modifiers: [.command])
+                Button("Refresh Projects Only") { model.scan(projectsOnly: true) }
+                    .disabled(model.isScanning || model.isCleaning || model.projectFolders.isEmpty)
                 Button("Add Project Folder…") { model.addProjectFolders() }
                     .keyboardShortcut("o", modifiers: [.command])
             }
@@ -69,6 +72,9 @@ struct ProjectPurgeApp: App {
             }
         }
 
+        MenuBarExtra("Project Purge", systemImage: "externaldrive", isInserted: $menuBar) {
+            CompanionMenu(model: model)
+        }
         Settings {
             SettingsView(model: model)
         }
@@ -128,6 +134,7 @@ private struct SettingsView: View {
                 Text("Build folders like node_modules are only found inside these.")
             }
 
+            Preferences(model: model)
             Section("Permissions") {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -142,7 +149,7 @@ private struct SettingsView: View {
             }
 
             Section("About") {
-                Label("Scans and cleanup stay on this Mac. Only Check for Updates… contacts GitHub.",
+                Label("Scans and cleanup stay on this Mac. Update checks contact GitHub.",
                       systemImage: "lock.shield")
                 Link("Project Purge on GitHub",
                      destination: URL(string: "https://github.com/Davin-X/project-purge")!)
@@ -153,465 +160,6 @@ private struct SettingsView: View {
         .frame(width: 500, height: 500)
         .onChange(of: appearance) { applyAppearance($0) }
     }
-}
-
-enum AgeFilter: String, CaseIterable, Identifiable {
-    case any = "Any age"
-    case month1 = "Older than 1 month"
-    case month3 = "Older than 3 months"
-    case month6 = "Older than 6 months"
-    case custom = "Custom…"
-
-    var id: Self { self }
-
-    var days: Int? {
-        switch self {
-        case .any, .custom: nil
-        case .month1: 30
-        case .month3: 90
-        case .month6: 180
-        }
-    }
-}
-
-enum AgeUnit: String, CaseIterable, Identifiable {
-    case days, months, years
-
-    var id: Self { self }
-
-    var days: Int {
-        switch self {
-        case .days: 1
-        case .months: 30
-        case .years: 365
-        }
-    }
-}
-
-enum SortKey { case name, modified, size }
-
-enum MoveFilter: String, CaseIterable, Identifiable {
-    case all = "All"
-    case movable = "Can be moved"
-    case reviewOnly = "Review only"
-
-    var id: Self { self }
-}
-
-@MainActor
-final class AppModel: ObservableObject {
-    @Published var items: [PurgeItem] = []
-    @Published var issues: [ScanIssue] = []
-    @Published var limitsHit: [String] = []
-    @Published var wasCancelled = false
-    @Published var search = "" { didSet { deselectHidden() } }
-    /// Sidebar filter; nil shows all findings.
-    @Published var category: PurgeCategory? { didSet { deselectHidden() } }
-    /// Age filter; unknown ages are hidden by every option except "Any age".
-    @Published var ageFilter: AgeFilter = .any { didSet { deselectHidden() } }
-    @Published var moveFilter = MoveFilter.all { didSet { deselectHidden() } }
-    @Published var customAge = 2 { didSet { deselectHidden() } }
-    @Published var customAgeUnit = AgeUnit.months { didSet { deselectHidden() } }
-
-    /// Minimum age to show, in days; nil shows every age.
-    var ageDays: Int? {
-        ageFilter == .custom ? min(max(customAge, 1), 999) * customAgeUnit.days : ageFilter.days
-    }
-    @Published var selectedIDs = Set<FindingIdentity>()
-    /// Findings the CLI may move; the rest are plan-only and cannot be selected.
-    @Published var moveableIDs = Set<FindingIdentity>()
-    /// Why each of the others cannot be moved.
-    @Published var moveBlocks: [FindingIdentity: String] = [:]
-    @Published var disk: (total: UInt64, free: UInt64)?
-    @Published var isScanning = false
-    /// Live count and folder while scanning.
-    @Published var scanFound = 0
-    @Published var scanPath = ""
-    /// One per scan, so cancelling never affects a later scan or a move.
-    private var scanCancel = CancellationFlag()
-    /// Folders scanned for build folders on top of the default cache roots.
-    @Published var projectFolders: [String] = UserDefaults.standard.stringArray(forKey: "projectFolders") ?? [] {
-        didSet { UserDefaults.standard.set(projectFolders, forKey: "projectFolders") }
-    }
-
-    init() { scan() }
-
-    /// Scan and move must use the same roots, or a selection outside them is refused.
-    func configuration() -> ScanConfiguration {
-        ScanConfiguration(roots: ScanConfiguration.defaultRoots() + projectFolders.map { URL(fileURLWithPath: $0, isDirectory: true) },
-                          rootsAreExplicit: false)
-    }
-
-    func addProjectFolders() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = true
-        panel.prompt = "Add"
-        panel.message = "Choose folders that contain your projects. Project Purge looks for build folders in them."
-        guard panel.runModal() == .OK else { return }
-        let new = panel.urls.map(\.path).filter { !projectFolders.contains($0) }
-        guard !new.isEmpty else { return }
-        projectFolders += new
-        rescanForFolderChange()
-    }
-
-    /// Visible findings that can be moved: what "Select All" selects.
-    var selectableIDs: Set<FindingIdentity> {
-        Set(visibleItems.map(\.id)).intersection(moveableIDs)
-    }
-
-    /// What a folder or repo header's checkbox covers: its shown, movable items.
-    func selectableIDs(in group: ItemGroup) -> Set<FindingIdentity> {
-        Set(group.items.map(\.id)).intersection(moveableIDs)
-    }
-
-    var isFiltered: Bool {
-        category != nil || !search.isEmpty || ageFilter != .any || moveFilter != .all
-    }
-
-    func clearFilters() {
-        search = ""
-        category = nil
-        ageFilter = .any
-        moveFilter = .all
-    }
-
-    func cancelScan() { rescanQueued = false; scanCancel.cancel() }
-    private var rescanQueued = false
-
-    /// Folders changed: a running scan covers the old set, so stop it and scan again when it ends.
-    func rescanForFolderChange() {
-        guard isScanning else { return scan() }
-        rescanQueued = true
-        scanCancel.cancel()
-    }
-
-    var selectedItems: [PurgeItem] {
-        items.filter { selectedIDs.contains($0.id) }
-    }
-
-    /// Selected bytes that would free space on the home disk. Other disks have their own Trash.
-    var estimatedHomeDiskSelectedBytes: UInt64 {
-        selectedItems.filter { homeDiskIDs.contains($0.id) }.reduce(0) { $0 + $1.estimatedAllocatedBytes }
-    }
-
-    var estimatedSelectedBytes: UInt64 {
-        selectedItems.reduce(0) { $0 + $1.estimatedAllocatedBytes }
-    }
-
-    var estimatedSelectedSize: String { Self.size(estimatedSelectedBytes) }
-
-    /// Nothing the user cannot see may stay selected, or it could be trashed unnoticed.
-    private func deselectHidden() {
-        selectedIDs.formIntersection(visibleItems.map(\.id))
-    }
-
-    /// Findings after the sidebar category, the search text, and the age filter.
-    var visibleItems: [PurgeItem] {
-        items.filter { item in
-            (category == nil || item.category == category) &&
-            (moveFilter == .all || moveableIDs.contains(item.id) == (moveFilter == .movable)) &&
-            (ageDays.map { item.isOlderThan(days: $0) } ?? true) && (search.isEmpty ||
-            item.name.localizedCaseInsensitiveContains(search) ||
-            item.path.localizedCaseInsensitiveContains(search))
-        }
-    }
-
-    private static let cacheRoots = ScanConfiguration.defaultRoots().map(\.path)
-
-    /// Row order inside each group; groups stay biggest first.
-    @Published var sortKey = SortKey.size
-    @Published var sortAscending = false
-    /// Group ids the user folded away; their items stay selected.
-    @Published var collapsedGroups = Set<String>()
-    /// The clicked row the keyboard acts on, and the window it is in.
-    @Published var cursor: FindingIdentity?
-    weak var listWindow: NSWindow?
-
-    /// Rows on screen, in order; keys must never act on a filtered or folded-away item.
-    var rowIDs: [FindingIdentity] {
-        visibleGroups.filter { !collapsedGroups.contains($0.id) }.flatMap(\.items).map(\.id)
-    }
-
-    /// ↑/↓ move the cursor row, Space toggles it, ⌘A selects all. False passes the key on.
-    func handleListKey(_ event: NSEvent) -> Bool {
-        // Not while typing in search, nor in a sheet, popover or other window, where the list is out of sight.
-        guard let id = cursor, let window = event.window, window === listWindow, window.attachedSheet == nil,
-              !confirmingTrash, !(window.firstResponder is NSText) else { return false }
-        let rows = rowIDs
-        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock])
-        switch (event.keyCode, mods) {
-        case (125, []), (126, []):  // down, up
-            guard !rows.isEmpty else { return false }
-            let index = rows.firstIndex(of: id)
-            cursor = rows[event.keyCode == 126 ? max((index ?? 1) - 1, 0) : min((index ?? -1) + 1, rows.count - 1)]
-        case (49, []):  // space
-            guard rows.contains(id), moveableIDs.contains(id) else { return true }
-            if selectedIDs.contains(id) { selectedIDs.remove(id) } else { selectedIDs.insert(id) }
-        case (_, .command) where event.charactersIgnoringModifiers == "a":
-            guard !isScanning && !isCleaning else { return false }
-            selectedIDs = selectableIDs
-        default:
-            return false
-        }
-        return true
-    }
-
-    /// Picks a column, or flips the direction when it is already picked.
-    func sort(by key: SortKey) {
-        if sortKey == key { sortAscending.toggle() } else { sortKey = key; sortAscending = key == .name }
-    }
-
-    /// Unknown dates go last either way; ties fall back to the path so rows never jump.
-    private func inSortOrder(_ a: PurgeItem, _ b: PurgeItem) -> Bool {
-        let order: ComparisonResult
-        switch sortKey {
-        case .name: order = a.name.localizedStandardCompare(b.name)
-        case .size: order = a.estimatedAllocatedBytes == b.estimatedAllocatedBytes ? .orderedSame
-            : a.estimatedAllocatedBytes < b.estimatedAllocatedBytes ? .orderedAscending : .orderedDescending
-        case .modified:
-            switch (a.lastModified, b.lastModified) {
-            case let (x?, y?): order = x.compare(y)
-            case (nil, nil): order = .orderedSame
-            case (nil, _): return false
-            case (_, nil): return true
-            }
-        }
-        return order == .orderedSame ? a.path < b.path : (order == .orderedAscending) == sortAscending
-    }
-
-    /// Visible findings grouped by owning project, biggest group first.
-    var visibleGroups: [ItemGroup] {
-        let grouped = Dictionary(grouping: visibleItems) { item -> String in
-            if let root = item.project?.root { return root }
-            // Only the known cache locations are shared; anything else belongs to the folder holding it.
-            return Self.cacheRoots.contains { item.path == $0 || item.path.hasPrefix($0 + "/") }
-                ? "" : (item.path as NSString).deletingLastPathComponent
-        }
-        return grouped.map { root, groupItems in
-            let project = groupItems.first?.project
-            return ItemGroup(
-                id: root.isEmpty ? "global" : root,
-                title: project?.name ?? (root.isEmpty ? "Global caches" : (root as NSString).lastPathComponent),
-                icon: root.isEmpty ? "globe" : "folder",
-                root: root.isEmpty ? nil : root,
-                items: groupItems.sorted(by: inSortOrder),
-                totalBytes: groupItems.reduce(0) { $0 + $1.estimatedAllocatedBytes }
-            )
-        }.sorted {
-            $0.totalBytes != $1.totalBytes
-                ? $0.totalBytes > $1.totalBytes
-                : $0.title < $1.title
-        }
-    }
-
-    /// The disk holding the home folder. "Important usage" matches the free space Finder shows.
-    nonisolated static func diskSpace() -> (total: UInt64, free: UInt64)? {
-        let values = try? FileManager.default.homeDirectoryForCurrentUser.resourceValues(
-            forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey])
-        guard let total = values?.volumeTotalCapacity,
-              let free = values?.volumeAvailableCapacityForImportantUsage,
-              total > 0, free >= 0, free <= total else { return nil }
-        return (UInt64(total), UInt64(free))
-    }
-
-    nonisolated static func isOnHomeDisk(_ path: String) -> Bool {
-        func volume(_ url: URL) -> NSObject? {
-            (try? url.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
-        }
-        guard let home = volume(FileManager.default.homeDirectoryForCurrentUser),
-              let other = volume(URL(fileURLWithPath: path)) else { return false }
-        return home.isEqual(other)
-    }
-
-    /// Bytes per category, largest first.
-    static func byCategory(_ items: [PurgeItem]) -> [(category: PurgeCategory, bytes: UInt64)] {
-        Dictionary(grouping: items, by: \.category)
-            .map { (category: $0.key, bytes: $0.value.reduce(0) { $0 + $1.estimatedAllocatedBytes }) }
-            .sorted { $0.bytes > $1.bytes }
-    }
-
-    nonisolated static func size(_ bytes: UInt64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        formatter.allowsNonnumericFormatting = false  // "0 KB", not "Zero KB"
-        return formatter.string(fromByteCount: Int64(bytes))
-    }
-
-    @Published var isCleaning = false
-    @Published var detailID: FindingIdentity?
-    @Published var showingIssues = false
-    /// Findings on the same disk as the home folder, the one the ring shows.
-    @Published var homeDiskIDs: Set<FindingIdentity> = []
-    @Published var confirmingTrash = false
-    /// Shown in an alert after a move; nil hides it.
-    @Published var cleanupReport: String?
-
-    /// Same path as `project-purge --clean`: rescan, re-check every selection, then move.
-    func moveSelectedToTrash() {
-        let paths = selectedItems.map(\.path)
-        let confirmed = selectedItems.map(\.identity)
-        guard !paths.isEmpty, !isCleaning, !isScanning else { return }
-        let configuration = configuration()
-        isCleaning = true
-        Task.detached { [weak self] in
-            let plan = CleanupEngine.makePlan(selections: paths, configuration: configuration, confirmed: confirmed)
-            let blocking = CleanupEngine.executionIssues(for: plan)
-            let result = blocking.isEmpty
-                ? CleanupEngine.execute(plan: plan, configuration: configuration)
-                : CleanupEngine.blocked(plan: plan, issues: blocking)
-            let report = AppModel.report(result, bytes: Dictionary(
-                plan.items.map { ($0.item.path, $0.inventory.estimatedAllocatedBytes) },
-                uniquingKeysWith: { first, _ in first }))
-            await MainActor.run {
-                guard let self else { return }
-                self.isCleaning = false
-                self.cleanupReport = report
-                self.scan()
-            }
-        }
-    }
-
-    /// `bytes` is the planned size of each selected path.
-    nonisolated static func report(_ result: CleanupResult, bytes: [String: UInt64]) -> String {
-        func line(_ path: String, _ message: String) -> String {
-            let text = message.replacingOccurrences(of: "plan-only", with: "review only")
-            return path.isEmpty ? text : "\((path as NSString).abbreviatingWithTildeInPath): \(text)"
-        }
-        var lines: [String] = []
-        if !result.issues.isEmpty {
-            lines.append("Nothing was moved:")
-            lines += result.issues.map { line($0.path, $0.message) }
-        } else {
-            let moved = result.results.filter { $0.outcome == .moved }
-            if moved.isEmpty {
-                lines.append("Nothing was moved.")
-            } else {
-                let total = moved.reduce(0) { $0 + (bytes[$1.path] ?? 0) }
-                lines.append("Moved \(moved.count == 1 ? "1 item" : "\(moved.count) items") (about \(size(total))) to the Trash. "
-                             + "Empty the Trash to get the space back.")
-            }
-            lines += result.results.filter { $0.outcome == .failed }.map { line($0.path, $0.message) }
-            if result.cancelled { lines.append("Stopped before all items were moved.") }
-        }
-        return lines.joined(separator: "\n")
-    }
-
-    /// Core scan messages are written for the command line; say them plainly here.
-    nonisolated static func plainNote(_ issue: ScanIssue) -> String {
-        let name = RootProviders.match(for: URL(fileURLWithPath: issue.path))?.evidence
-            ?? (issue.path as NSString).abbreviatingWithTildeInPath
-        let message = issue.message
-        if message.hasPrefix("Could not read directory") {
-            return "Couldn’t open \(name), so its size may be missing. Full Disk Access may fix this."
-        }
-        if message.hasPrefix("Could not read file metadata") || message.hasPrefix("Could not enumerate") {
-            return "Couldn’t read \(name), so its size may be missing."
-        }
-        if message.hasPrefix("Root is a symlink") {
-            return "\(name) is a link to another folder, so it was skipped. Add the real folder in Settings."
-        }
-        if message.hasPrefix("Root is inside another") {
-            return "\(name) is inside another scanned folder, so it is counted once."
-        }
-        if message.hasSuffix("does not exist.") {
-            return "\(name) no longer exists. You can remove it in Settings."
-        }
-        if message.hasPrefix("No scan roots") {
-            return "Nothing to scan yet. Add a project folder in Settings."
-        }
-        return "\(name): \(message)"
-    }
-
-    nonisolated static func plainLimit(_ limit: String) -> String {
-        if limit.hasPrefix("Maximum entries") {
-            return "There were too many files to count them all, so some sizes may be low."
-        }
-        if limit.hasPrefix("Skipped folders nested deeper") {
-            return "Very deeply nested folders were skipped."
-        }
-        return limit
-    }
-
-    /// A command that shows what is in a review-only finding. Read-only on purpose:
-    /// even `git worktree remove` deletes ignored files such as `.env` for good.
-    nonisolated static func reviewCommand(_ item: PurgeItem) -> String? {
-        if item.category == .agentWorktree {
-            // Folder names are untrusted input to a shell.
-            guard !item.path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
-            let quoted = "'" + item.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-            return "git -C \(quoted) status --short --ignored"
-        }
-        switch item.evidence {
-        case "Simulator devices": return "xcrun simctl list devices"
-        case "Docker data", "OrbStack data", "Colima data": return "docker system df"
-        case "Lima data": return "limactl list"
-        case "Rust toolchains": return "rustup toolchain list"
-        default: return nil
-        }
-    }
-
-    func scan() {
-        guard !isScanning, !isCleaning else { return }
-        isScanning = true
-        detailID = nil
-        showingIssues = false
-        scanFound = 0
-        scanPath = ""
-        let flag = CancellationFlag()
-        scanCancel = flag
-        let configuration = ScanConfiguration(
-            roots: configuration().roots, rootsAreExplicit: false,
-            progress: { [weak self] progress in
-                Task { @MainActor in
-                    self?.scanFound = progress.findings
-                    self?.scanPath = progress.currentPath
-                }
-            },
-            isCancelled: { flag.isCancelled })
-        let folderPaths = projectFolders
-        Task.detached { [weak self] in
-            let summary = ProjectPurgeScanner.scan(configuration)
-            let blocks = CleanupEngine.moveBlocks(summary.items)
-            let moveable = Set(summary.items.map(\.id)).subtracting(blocks.keys)
-            let missing = folderPaths
-                .filter { !FileManager.default.fileExists(atPath: $0) }
-                .map { ScanIssue(path: $0, message: "Project folder does not exist.") }
-            let issues = summary.issues + missing
-            let homeDisk = Set(summary.items.filter { Self.isOnHomeDisk($0.path) }.map(\.id))
-            await MainActor.run {
-                // Partial results from a scan stopped for a folder change would drop live selections.
-                if self?.rescanQueued == true {
-                    self?.rescanQueued = false
-                    self?.isScanning = false
-                    self?.scan()
-                    return
-                }
-                self?.homeDiskIDs = homeDisk
-                self?.moveableIDs = moveable
-                self?.moveBlocks = blocks
-                self?.disk = Self.diskSpace()
-                self?.items = summary.items
-                self?.issues = issues
-                self?.limitsHit = summary.scan.limitsHit
-                self?.wasCancelled = summary.scan.cancelled
-                // Keep only selections that survived the rescan, can still move, and are still shown.
-                self?.selectedIDs.formIntersection(moveable)
-                self?.deselectHidden()
-                self?.isScanning = false
-            }
-        }
-    }
-}
-
-struct ItemGroup: Identifiable {
-    let id: String
-    let title: String
-    let icon: String
-    let root: String?
-    let items: [PurgeItem]
-    let totalBytes: UInt64
 }
 
 private extension NSColor {
@@ -672,7 +220,7 @@ private struct AccentButtonStyle: ButtonStyle {
     }
 }
 
-private struct MainView: View {
+struct MainView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
@@ -691,13 +239,9 @@ private struct MainView: View {
         .navigationTitle("Project Purge")
         .searchable(text: $model.search, placement: .toolbar, prompt: "Search by name or path")
         .sheet(isPresented: $model.confirmingTrash) { TrashConfirmationView(model: model) }
-        .alert("Move to Trash", isPresented: Binding(
-            get: { model.cleanupReport != nil },
-            set: { if !$0 { model.cleanupReport = nil } }
-        )) {
-            Button("OK") {}
-        } message: {
-            Text(model.cleanupReport ?? "")
+        .sheet(item: $model.tool) { tool in ToolView(tool: tool, model: model) }
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
+            model.checkReminder()
         }
     }
 }
@@ -711,6 +255,13 @@ private struct TrashConfirmationView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(items.count == 1 ? "Move 1 item to the Trash?" : "Move \(items.count) items to the Trash?")
                 .font(.headline)
+            if model.activityUnknown && items.contains(where: { $0.category == .buildFolder }) {
+                Label("Could not check project activity. Make sure no tools are using these folders.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            } else if items.contains(where: { model.active.contains($0.id) }) {
+                Label("A process is working in a selected project. Moving it may interrupt work.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            }
             List(items) { item in
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text((item.path as NSString).abbreviatingWithTildeInPath)
@@ -811,24 +362,36 @@ private extension View {
     }
 }
 
-private struct SidebarView: View {
+struct SidebarView: View {
     @ObservedObject var model: AppModel
+    @Environment(\.colorScheme) private var scheme
+    private var label: Color { Color(hex: scheme == .dark ? 0xF0F1F3 : 0x202428) }
+    private var muted: Color { Color(hex: scheme == .dark ? 0xB7BAC0 : 0x54595F) }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
                 row("All findings", category: nil)
                 ForEach(PurgeCategory.sidebarSections, id: \.title) { section in
-                    Text(section.title)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 8)
-                        .padding(.top, 12)
-                        .padding(.bottom, 2)
-                        .accessibilityAddTraits(.isHeader)
+                    sectionTitle(section.title)
                     ForEach(section.categories, id: \.self) { category in
-                        row(category.rawValue, category: category)
+                        row(category.displayTitle, category: category)
                     }
+                }
+                UpdateIndicator(updates: model.updates)
+                sectionTitle("Tools")
+                ForEach([Tool.history, .trends, .shelf, .protected], id: \.self) { tool in
+                    Button { model.open(tool) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: tool.icon).frame(width: 20).foregroundStyle(muted)
+                            Text(tool.rawValue).foregroundStyle(label)
+                            Spacer()
+                        }
+                        .font(.body)
+                        .padding(.horizontal, 8)
+                        .frame(height: 32)
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                 }
             }
             .padding(10)
@@ -843,38 +406,66 @@ private struct SidebarView: View {
             }
         }
         // macOS opens the sidebar at its maximum and ignores the ideal width, so the maximum is the default.
-        .navigationSplitViewColumnWidth(min: 190, ideal: 200, max: 200)
+        .navigationSplitViewColumnWidth(min: 232, ideal: 248, max: 252)
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(muted)
+            .padding(.leading, 10)
+            .padding(.top, 12)
+            .padding(.bottom, 3)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func row(_ title: String, category: PurgeCategory?) -> some View {
         let number = PurgeCategory.sidebarOrder.firstIndex(of: category)! + 1
         let isSelected = model.category == category
-        let count = category.map { wanted in model.items.filter { $0.category == wanted }.count }
+        let count = category.map { model.counts[$0]?.0 ?? 0 }
             ?? model.items.count
         return Button { model.category = category } label: {
             HStack(spacing: 9) {
                 Image(systemName: category?.icon ?? "square.stack.fill")
                     .font(.system(size: 13))
-                    .foregroundStyle(isSelected ? Color.purgeAccent : Color.secondary)
+                    .foregroundStyle(isSelected ? Color.purgeAccent : muted)
                     .frame(width: 20)
                     .opacity(count == 0 ? 0.5 : 1)
                     .accessibilityHidden(true)
-                Text(title)
+                let name = Text(title)
                     .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(count == 0 && !isSelected ? Color.secondary : Color.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                Spacer(minLength: 4)
+                    .foregroundStyle(count == 0 && !isSelected ? muted : label)
+                    .fixedSize()
                 if count > 0 {
-                    Text("\(count)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                    let bytes = category.flatMap { model.counts[$0]?.1 }
+                    let value = Text(bytes.map(AppModel.size) ?? String(count))
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(isSelected ? Color.purgeAccent : muted)
+                        .fixedSize()
+                        .help("\(count) items")
+                        .accessibilityLabel(bytes.map { "\(count) items, \(AppModel.size($0))" } ?? "\(count) items")
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 0) {
+                            name
+                            Spacer(minLength: 6)
+                            value
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            name
+                            value
+                        }
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    name
+                    Spacer(minLength: 0)
                 }
             }
             .padding(.horizontal, 8)
-            .frame(height: 34)
-            .background(isSelected ? Color.primary.opacity(0.08) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .frame(minHeight: 32)
+            .background(isSelected ? Color.purgeAccent.opacity(0.14) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -884,17 +475,20 @@ private struct SidebarView: View {
     }
 }
 
-private struct HeaderView: View {
+struct HeaderView: View {
     @ObservedObject var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var subtitle: String {
         let visible = model.visibleItems
         let countPart: String
-        if model.isFiltered {
+        if model.isScanning && model.items.isEmpty {
+            countPart = "Scanning…"
+        } else if model.isFiltered {
             countPart = "\(visible.count) of \(model.items.count) items shown"
         } else if model.items.isEmpty {
-            countPart = model.isScanning ? "Scanning…" : "No developer artifacts found"
+            if model.wasCancelled || !model.issues.isEmpty || !model.limitsHit.isEmpty { countPart = "Scan incomplete" }
+            else { countPart = "No developer artifacts found" }
         } else {
             countPart = model.items.count == 1 ? "1 item" : "\(model.items.count) items"
         }
@@ -907,64 +501,81 @@ private struct HeaderView: View {
     var body: some View {
         let visible = model.visibleItems
         let movable = visible.filter { model.moveableIDs.contains($0.id) }.reduce(0) { $0 + $1.estimatedAllocatedBytes }
-        VStack(alignment: .leading, spacing: 16) {
-        HStack(spacing: 8) {
-            Text(model.category?.rawValue ?? "Storage Overview")
-                .font(.headline)
-            Spacer()
-            let addFolderButton = Button { model.addProjectFolders() } label: {
-                Label("Add Folder…", systemImage: "folder.badge.plus")
-            }
-            .help("Add a project folder to scan (⌘O)")
-            if model.projectFolders.isEmpty {
-                addFolderButton
-                    .buttonStyle(AccentButtonStyle())
-            } else {
-                addFolderButton
-                    .buttonStyle(.bordered)
-            }
-            if model.isScanning {
-                HStack(spacing: 8) {
-                    Spinner(size: 14)
-                    Text("Scanning… \(model.scanFound) found")
-                        .font(.callout.weight(.medium))
-                        .monospacedDigit()
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text(model.category?.displayTitle ?? "Storage overview")
+                    .font(.system(size: 16, weight: .semibold))
+                Spacer()
+                let addFolderButton = Button { model.addProjectFolders() } label: {
+                    Label("Add Folder…", systemImage: "folder.badge.plus")
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(Capsule().fill(Color.purgeAccent.opacity(0.12)))
-                .help(model.scanPath.isEmpty ? "Scan in progress" : model.scanPath)
-                Button("Cancel") { model.cancelScan() }
-                    .buttonStyle(.bordered)
-                    .keyboardShortcut(".", modifiers: .command)
-                    .help("Stop scanning (⌘.)")
-            } else {
-                Button {
-                    model.scan()
-                } label: {
-                    Label("Scan", systemImage: "arrow.clockwise")
+                .help("Add a project folder to scan (⌘O)")
+                if model.projectFolders.isEmpty {
+                    addFolderButton
+                        .buttonStyle(AccentButtonStyle())
+                } else {
+                    addFolderButton
+                        .buttonStyle(.bordered)
                 }
-                .buttonStyle(.bordered)
-                .disabled(model.isCleaning)
-                .help("Scan again (⌘R)")
+                if model.isScanning {
+                    HStack(spacing: 8) {
+                        Spinner(size: 14)
+                        Text("Scanning… \(model.scanFound) found")
+                            .font(.callout.weight(.medium))
+                            .monospacedDigit()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(Color.purgeAccent.opacity(0.12)))
+                    .help(model.scanPath.isEmpty ? "Scan in progress" : model.scanPath)
+                    Button("Cancel") { model.cancelScan() }
+                        .buttonStyle(.bordered)
+                        .keyboardShortcut(".", modifiers: .command)
+                        .help("Stop scanning (⌘.)")
+                } else {
+                    Button {
+                        model.scan()
+                    } label: {
+                        Label("Scan", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(model.isCleaning)
+                    .help("Scan again (⌘R)")
+                }
             }
-        }
-            HStack(alignment: .lastTextBaseline, spacing: 48) {
+            HStack(alignment: .bottom, spacing: 24) {
                 if !visible.isEmpty {
                     metric(AppModel.size(movable), label: "Reclaimable (est.)", accent: true)
                         .help("Estimated size of the findings that can be moved to the Trash")
                 }
                 if !visible.isEmpty {
-                    metric(AppModel.size(visible.reduce(0) { $0 + $1.estimatedAllocatedBytes }),
-                           label: "Total detected", accent: false)
-                        .help("Estimated size of every finding shown, review-only ones included")
+                    let total = visible.reduce(UInt64(0)) { $0 + $1.estimatedAllocatedBytes }
+                    if total > movable && movable > 0 {
+                        metric(AppModel.size(total - movable), label: "Review only", accent: false)
+                    }
+                    if total > movable {
+                        metric(AppModel.size(total), label: "Total detected", accent: false)
+                    }
                 }
+                Spacer(minLength: 0)
                 if let disk = model.disk {
                     // Space comes back only after the Trash is emptied.
                     let freed = min(model.estimatedHomeDiskSelectedBytes, disk.total - min(disk.free, disk.total))
                     metric(AppModel.size(disk.free + freed),
-                           label: freed > 0 ? "Available after emptying Trash" : "Available space", accent: false)
+                           label: freed > 0 ? "After emptying Trash" : "Available space", accent: false)
                 }
+            }
+            if model.reusedCaches {
+                Text("Projects refreshed. Global cache sizes may be from the previous scan.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if model.reminderDue { Label("Time for a new scan", systemImage: "clock") }
+            if model.isScanning {
+                HStack {
+                    Text(model.scanStart, style: .timer).fixedSize()
+                    Text("\(model.visited) folders")
+                    Text(model.scanPath).lineLimit(1).truncationMode(.middle)
+                }.font(.caption).foregroundStyle(.secondary)
             }
             StorageBarView(model: model)
             HStack(spacing: 8) {
@@ -977,7 +588,7 @@ private struct HeaderView: View {
         }
         .padding(16)
         .card()
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 20)
         .padding(.top, 16)
         .padding(.bottom, 12)
     }
@@ -985,13 +596,13 @@ private struct HeaderView: View {
     private func metric(_ value: String, label: String, accent: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value)
-                .font(.system(size: accent ? 32 : 22, weight: .semibold, design: .rounded))
+                .font(.system(size: accent ? 28 : 20, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(accent ? Color.purgeAccent : Color.primary)
                 .contentTransition(.numericText())
                 .animation(reduceMotion ? nil : .default, value: value)
             Text(label)
-                .font(.callout)
+                .font(.callout.weight(.medium))
                 .foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
@@ -1009,7 +620,7 @@ private struct StorageBarView: View {
         // One category needs no breakdown.
         // Top three categories by size, the rest folded into Other; the sidebar lists every category.
         let rest = parts.dropFirst(3).reduce(0) { $0 + $1.bytes }
-        let slices = parts.prefix(3).map { (title: $0.category.rawValue, color: $0.category.color, bytes: $0.bytes) }
+        let slices = parts.prefix(3).map { (title: $0.category.displayTitle, color: $0.category.color, bytes: $0.bytes) }
             + (rest > 0 ? [(title: "Other", color: Color.secondary, bytes: rest)] : [])
         if parts.count > 1 && total > 0 {
             VStack(alignment: .leading, spacing: 6) {
@@ -1044,11 +655,42 @@ private struct StorageBarView: View {
     }
 }
 
+private struct ClearFiltersButton: View {
+    @ObservedObject var model: AppModel
+    @StateObject private var hover = HoverState()
+
+    var body: some View {
+        Button { model.clearFilters() } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "xmark").imageScale(.small).accessibilityHidden(true)
+                Text("Clear filters")
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(hover.active ? Color.purgeAccent : Color.secondary)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover.active = $0 }
+        .help("Show everything again")
+    }
+}
+
 /// Search and age sit together, right above the list they filter.
-private struct FilterBarView: View {
+struct FilterBarView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { actions; Spacer(); filters }
+            VStack(alignment: .leading, spacing: 8) { actions; filters }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 14)
+    }
+
+    private var actions: some View {
         HStack(spacing: 12) {
             let selectable = model.selectableIDs
             let allSelected = !selectable.isEmpty && selectable.isSubset(of: model.selectedIDs)
@@ -1057,10 +699,17 @@ private struct FilterBarView: View {
             }
             .disabled(selectable.isEmpty || model.isScanning || model.isCleaning)
             .help("Select every item shown that can be moved to the Trash")
-            Spacer()
+            let suggested = selectable.intersection(model.recommended)
+            Button("Select Recommended") { model.selectedIDs = suggested }
+                .disabled(suggested.isEmpty || model.isScanning || model.isCleaning)
+                .help("Replace selection with inactive dependencies and retired extensions in this view")
+        }
+    }
+
+    private var filters: some View {
+        HStack(spacing: 12) {
             if model.isFiltered {
-                Button("Clear Filters") { model.clearFilters() }
-                    .help("Show everything again")
+                ClearFiltersButton(model: model)
             }
             Picker("Show", selection: $model.moveFilter) {
                 ForEach(MoveFilter.allCases) { filter in
@@ -1094,8 +743,6 @@ private struct FilterBarView: View {
                 .fixedSize()
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 10)
     }
 }
 
@@ -1118,20 +765,26 @@ private struct Spinner: View {
 private struct ItemListView: View {
     let items: [PurgeItem]
     @ObservedObject var model: AppModel
-    @State private var keyMonitor: Any?
+    @StateObject private var keys = KeyMonitor()
 
     var body: some View {
         let groups = model.visibleGroups
+        let showsAge = items.contains { $0.lastModified != nil }
         VStack(spacing: 0) {
             if !items.isEmpty {
                 HStack(spacing: 12) {
                     heading("Name", .name)
                     Spacer()
-                    heading("Modified", .modified).frame(width: 150, alignment: .trailing)
+                    if showsAge {
+                        heading("Modified", .modified).frame(width: 150, alignment: .trailing)
+                    } else {
+                        Text("Status").font(.callout.weight(.medium)).foregroundStyle(.secondary)
+                            .frame(width: 124, alignment: .trailing)
+                    }
                     heading("Size", .size).frame(width: 80, alignment: .trailing)
                     Color.clear.frame(width: 56, height: 1)  // the two row buttons
                 }
-                .padding(.leading, 98)
+                .padding(.leading, 94)
                 .padding(.trailing, 22)
                 .padding(.bottom, 6)
             }
@@ -1151,7 +804,7 @@ private struct ItemListView: View {
                                 .padding(.top, 90)
                         } else {
                             ForEach(groups) { group in
-                                groupView(group)
+                                groupView(group, showsAge: showsAge)
                             }
                         }
                     }
@@ -1165,13 +818,13 @@ private struct ItemListView: View {
         }
         // Clicks do not focus a .focusable() view on macOS 13, so read the keys directly.
         .onAppear {
-            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [model] in
+            keys.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [model] in
                 model.handleListKey($0) ? nil : $0
             }
         }
         .onDisappear {
-            if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-            keyMonitor = nil
+            if let monitor = keys.monitor { NSEvent.removeMonitor(monitor) }
+            keys.monitor = nil
         }
         .onChange(of: model.category) { _ in model.cursor = nil }  // back in the sidebar
     }
@@ -1186,7 +839,7 @@ private struct ItemListView: View {
                         .font(.system(size: 8, weight: .bold))
                 }
             }
-            .font(.caption.weight(active ? .semibold : .regular))
+            .font(.callout.weight(active ? .semibold : .medium))
             .foregroundStyle(active ? Color.primary : Color.secondary)
             .contentShape(Rectangle())
         }
@@ -1196,7 +849,7 @@ private struct ItemListView: View {
         .help(active ? "Reverse the order" : "Sort by \(title.lowercased())")
     }
 
-    private func groupView(_ group: ItemGroup) -> some View {
+    private func groupView(_ group: ItemGroup, showsAge: Bool) -> some View {
         let collapsed = model.collapsedGroups.contains(group.id)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
@@ -1228,7 +881,8 @@ private struct ItemListView: View {
                 Image(systemName: group.icon)
                     .foregroundStyle(.secondary)
                 Text(group.title)
-                    .font(.headline)
+                    .font(.body.weight(.semibold))
+                Text("· \(group.items.count)").font(.callout).foregroundStyle(.secondary)
                 if let root = group.root {
                     Text((root as NSString).abbreviatingWithTildeInPath)
                         .font(.caption)
@@ -1239,7 +893,7 @@ private struct ItemListView: View {
                 }
                 Spacer()
                 Text(AppModel.size(group.totalBytes))
-                    .font(.caption.weight(.medium))
+                    .font(.callout.weight(.medium))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
@@ -1247,7 +901,7 @@ private struct ItemListView: View {
             if !collapsed {
                 VStack(spacing: 0) {
                     ForEach(group.items) { item in
-                        ItemRow(model: model, item: item, isCursor: model.cursor == item.id)
+                        ItemRow(model: model, item: item, showsAge: showsAge, isCursor: model.cursor == item.id)
                             .id(item.id)
                             .contentShape(Rectangle())
                             .simultaneousGesture(TapGesture().onEnded {
@@ -1255,7 +909,7 @@ private struct ItemListView: View {
                                 model.listWindow = NSApp.keyWindow
                             })
                         if item.id != group.items.last?.id {
-                            Divider().padding(.leading, 80)
+                            Divider().padding(.leading, 74)
                         }
                     }
                 }
@@ -1268,10 +922,35 @@ private struct ItemListView: View {
 private struct ItemRow: View {
     @ObservedObject var model: AppModel
     let item: PurgeItem
+    let showsAge: Bool
     var isCursor = false
-    @State private var hovering = false
+    @StateObject private var hover = HoverState()
 
     private var isSelected: Bool { model.selectedIDs.contains(item.id) }
+
+    @ViewBuilder private func status(block: String?, compact: Bool) -> some View {
+        if let block {
+            badge("Review only", "lock.fill", .secondary, compact).help(block)
+        } else if model.active.contains(item.id) {
+            badge("Active project", "bolt.fill", .orange, compact)
+        } else if model.recommended.contains(item.id) {
+            badge("Recommended", "checkmark.circle.fill", .purgeAccent, compact)
+        } else if !compact {
+            Text("Movable").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private func badge(_ title: String, _ icon: String, _ color: Color, _ compact: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+            if !compact { Text(title) }
+        }
+        .font(.callout.weight(.medium))
+        .foregroundStyle(color)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .help(title)
+    }
 
     var body: some View {
         let block = model.moveBlocks[item.id]?.replacingOccurrences(of: "plan-only", with: "review only")
@@ -1288,7 +967,7 @@ private struct ItemRow: View {
             .toggleStyle(.checkbox)
             .labelsHidden()
             .accessibilityLabel("Select \(item.name) in \(place)")
-            .disabled(!model.moveableIDs.contains(item.id))
+            .disabled(model.isCleaning || model.isScanning || !model.moveableIDs.contains(item.id))
             .help(block ?? "Select to move to the Trash")
 
             Image(systemName: item.category.icon)
@@ -1297,43 +976,36 @@ private struct ItemRow: View {
                 .frame(width: 22)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(item.name)
-                        .font(.body.weight(.semibold))
-                    // Outside a project the name alone says little (".npm", "Devices").
-                    if item.category != .buildFolder && !item.evidence.isEmpty {
-                        Text(item.evidence)
-                            .font(.caption)
-                            .foregroundStyle(.primary.opacity(0.7))
-                            .lineLimit(1)
-                    }
-                    if let block {
-                        Image(systemName: "lock.fill")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .help("Review only: \(block)")
-                            .accessibilityLabel("Review only. \(block)")
-                    }
+                    Text(item.rowTitle)
+                        .font(.body.weight(.medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if showsAge { status(block: block, compact: true) }
                 }
                 Text(item.detail)
-                    .font(.caption)
-                    .foregroundStyle(.primary.opacity(0.7))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
             .help(item.evidence.isEmpty ? item.path : "\(item.path)\n\(item.evidence)")
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Spacer()
-
-            Text(item.ageDescription ?? "")
-                .font(.caption)
-                .foregroundStyle(.primary.opacity(0.7))
-                .lineLimit(1)
-                .frame(width: 150, alignment: .trailing)
+            if showsAge {
+                Text(item.ageDescription ?? "—")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(width: 150, alignment: .trailing)
+            } else {
+                status(block: block, compact: false)
+                    .frame(width: 124, alignment: .trailing)
+            }
 
             Text(item.size)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .monospacedDigit()
                 .frame(width: 80, alignment: .trailing)
 
@@ -1346,7 +1018,7 @@ private struct ItemRow: View {
             .foregroundStyle(.secondary)
             .accessibilityLabel("Show \(item.name) in \(place) in Finder")
             .help("Show in Finder")
-            .opacity(hovering ? 1 : 0.3)  // dimmed, not hidden, so keyboard users still see what has focus
+            .opacity(hover.active ? 1 : 0.65)  // dimmed, not hidden, so keyboard users still see what has focus
 
             Button { model.detailID = item.id } label: {
                 Image(systemName: "info.circle")
@@ -1355,7 +1027,7 @@ private struct ItemRow: View {
             .foregroundStyle(.secondary)
             .accessibilityLabel("Details for \(item.name) in \(place)")
             .help("Show item details")
-            .opacity(hovering || model.detailID == item.id ? 1 : 0.3)
+            .opacity(hover.active || model.detailID == item.id ? 1 : 0.65)
             .popover(isPresented: Binding(
                 get: { model.detailID == item.id },
                 set: { if !$0 && model.detailID == item.id { model.detailID = nil } }
@@ -1364,6 +1036,7 @@ private struct ItemRow: View {
                     Text(item.name).font(.headline)
                     Text(item.path).textSelection(.enabled)
                     if !item.evidence.isEmpty { Text(item.evidence) }
+                    Text(item.recoveryHint).foregroundStyle(.secondary)
                     if let block {
                         Text(block).foregroundStyle(.secondary)
                         if let command = AppModel.reviewCommand(item) {
@@ -1387,15 +1060,15 @@ private struct ItemRow: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .frame(minHeight: 52)
-        .background(isSelected ? Color.purgeAccent.opacity(0.08) : hovering ? Color.primary.opacity(0.03) : Color.clear)
+        .frame(minHeight: 58)
+        .background(isSelected ? Color.purgeAccent.opacity(0.08) : hover.active ? Color.primary.opacity(0.03) : Color.clear)
         .overlay(alignment: .leading) {
             if isSelected { Color.purgeAccent.frame(width: 3) }
         }
         .overlay {
             if isCursor { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.purgeAccent, lineWidth: 2).padding(2) }
         }
-        .onHover { hovering = $0 }
+        .onHover { hover.active = $0 }
         .contextMenu {
             Button("Show in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
@@ -1405,6 +1078,12 @@ private struct ItemRow: View {
                 NSPasteboard.general.setString(item.path, forType: .string)
             }
             Button("Show Details") { model.detailID = item.id }
+            Button("Protect This Folder") { model.protect(item.path) }.disabled(model.isCleaning)
+            if item.category == .buildFolder {
+                Button("Protect This Project") {
+                    model.protect(item.project?.root ?? (item.path as NSString).deletingLastPathComponent)
+                }.disabled(model.isCleaning)
+            }
         }
     }
 }
@@ -1430,7 +1109,7 @@ private struct EmptyStateView: View {
                  : "Project Purge did not find developer artifacts.")
                 .foregroundStyle(.secondary)
             if filtered {
-                Button("Clear Filters") { model.clearFilters() }
+                ClearFiltersButton(model: model)
             }
             if incomplete {
                 Button("Scan Again") { model.scan() }
@@ -1464,6 +1143,7 @@ private struct ActionBarView: View {
             }
             if count > 0 {
                 Button("Deselect All") { model.selectedIDs.removeAll() }
+                    .disabled(model.isCleaning || model.isScanning)
                     .buttonStyle(.bordered)
                     .keyboardShortcut("a", modifiers: [.command, .shift])
                     .help("Deselect all (⇧⌘A)")
@@ -1473,7 +1153,7 @@ private struct ActionBarView: View {
             }
         }
         .frame(minHeight: 28)
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 20)
         .padding(.vertical, 8)
         .background(.bar)
         .overlay(alignment: .top) { Color.primary.opacity(0.09).frame(height: 1) }
@@ -1481,6 +1161,19 @@ private struct ActionBarView: View {
 }
 
 extension PurgeCategory {
+    var displayTitle: String {
+        switch self {
+        case .buildFolder: "Build folders"
+        case .packageCache: "Package caches"
+        case .agentWorktree: "Agent worktrees"
+        case .oldExtension: "Old extensions"
+        case .xcodeCache: "Xcode caches"
+        case .xcodeArchive: "Xcode archives"
+        case .appCache: "App caches"
+        default: rawValue
+        }
+    }
+
     static let sidebarSections: [(title: String, categories: [PurgeCategory])] = [
         ("Development", [.buildFolder, .packageCache, .agentWorktree, .oldExtension]),
         ("System", [.xcodeCache, .xcodeArchive, .simulatorData, .deviceSupport, .containerData, .appCache]),

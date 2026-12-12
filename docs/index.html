@@ -23,37 +23,46 @@
 <section class="hero">
 <img src="icon.svg" alt="" width="112" height="112">
 <h1>See what’s eating your developer disk.</h1>
-<p>Project Purge finds <code>node_modules</code>, build folders, Xcode data and package caches, shows how big they are, and moves only what you pick to the Trash.</p>
+<p>Find the projects, package caches and Xcode data taking up space on your Mac. Review the paths and move only what you choose to Trash.</p>
 <a class="button" href="https://github.com/Davin-X/project-purge/releases/latest">Download for macOS ↗</a>
 <p class="small">Free and open source · macOS 13 or later · Apple silicon and Intel</p>
 <picture>
 <source id="dark-shot" media="(prefers-color-scheme: dark)" srcset="images/app-dark.jpg">
-<img class="shot" src="images/app-light.jpg" width="1600" height="1166" alt="Project Purge showing 41.72 GB reclaimable, a storage bar by category, a sidebar of categories, and caches and build folders grouped by project with their sizes">
+<img class="shot" src="images/app-light.jpg" width="2320" height="1720" alt="Project Purge showing 34.1 GB reclaimable, two selected dependencies, and the Tools section directly below the storage categories">
 </picture>
-<p class="small">Shown with demo data.</p>
+<p class="small">Version 0.3.0 · Demo data · <a href="#changes">Explore the changes</a></p>
 </section>
 
 <section class="chapter" id="features"><h2>Features</h2><div>
 <h3>Build folders</h3><p><code>node_modules</code>, <code>Pods</code>, <code>target</code>, <code>build</code>, <code>dist</code>, <code>.next</code>, <code>.venv</code> and more, grouped by repository.</p>
 <h3>Caches</h3><p>Package manager caches, Xcode DerivedData, AI tool caches and retired editor extensions.</p>
 <h3>Filter by age</h3><p>Find build folders in projects you have not touched for months.</p>
-<h3>Trash only</h3><p>Scanning never changes a file. Nothing is permanently deleted, and only the items you select and confirm are moved.</p>
-<h3>Your work is protected</h3><p>Each folder is checked again just before it moves. Folders with git-tracked files, or a repository inside, stay put.</p>
+<h3>Trash only</h3><p>Scans leave your projects untouched. Nothing is permanently deleted, and only the items you select and confirm are moved.</p>
+<h3>Your work is protected</h3><p>Each folder is checked again just before it moves. Project Purge checks for Git-tracked files and labels protected locations for review.</p>
+</div></section>
+
+<section class="chapter" id="changes"><h2>New in 0.3.0</h2><div>
+<p>Using 0.2.0? Choose <b>Project Purge → Check for Updates…</b> to find the latest installer.</p>
+<h3>Choose what to clean</h3><p>Select Recommended highlights retired editor extensions and eligible dependencies in older projects. Clear filters brings back the full list. You still confirm each cleanup.</p>
+<h3>Protect a project</h3><p>Right-click a folder or add a <code>.projectpurgeignore</code> file. Both the app and CLI respect these exclusions. Local edits in SwiftPM, Xcode and Homebrew checkouts block cleanup. Only verified clean tool-managed clones qualify for an exception.</p>
+<h3>Restore from Trash</h3><p>Cleanup History keeps the last 20 cleanup attempts. Restore checks the original folder and never overwrites a replacement. Items must still be available in Trash.</p>
+<h3>Track disk usage</h3><p>Storage Trends compares complete scans of the same folders. Version Shelf lists older apps and installers. Optional reminders work while Project Purge is running.</p>
+<h3>Get update notices</h3><p>Daily checks are on by default. New releases appear in the sidebar. Open the release page, ask for a reminder in 24 hours or skip that version. You decide when to install.</p>
 </div></section>
 
 <section class="chapter" id="install"><h2>Install</h2><div>
 <ol>
 <li>Download <b>ProjectPurge.dmg</b> from the <a href="https://github.com/Davin-X/project-purge/releases/latest">latest release</a> and open it.</li>
 <li>Drag <b>Project Purge</b> onto <b>Applications</b>.</li>
-<li>The app is not notarized (Apple’s malware check), so macOS blocks it the first time. Run this once in Terminal. It skips that check, so only do it for a copy you trust.</li>
+<li>Open Project Purge once. If macOS blocks this unnotarized build, close the message, then choose <b>System Settings → Privacy &amp; Security → Open Anyway</b> for the copy you downloaded from GitHub.</li>
 </ol>
-<pre><code>xattr -dr com.apple.quarantine "/Applications/Project Purge.app"</code></pre>
 <p>Then open Project Purge. Prefer to build it yourself? See the <a href="https://github.com/Davin-X/project-purge#-install">README</a>.</p>
 </div></section>
 
 <section class="chapter" id="questions"><h2>Common questions</h2><div>
 <details><summary>Can it delete my work?</summary><p>It never deletes permanently. It moves the items you confirm to the Trash, so you can put them back until you empty it.</p></details>
-<details><summary>What does it send over the network?</summary><p>Only an update check, when you choose <b>Check for Updates…</b>. It asks GitHub for the latest release.</p></details>
+<details><summary>What does it send over the network?</summary><p>The app requests release information from GitHub when you choose <b>Check for Updates…</b>. Starting with 0.3.0, the app also checks once a day while running by default. Turn off automatic checks in Settings → Updates. Scan results stay on your Mac.</p></details>
+<details><summary>Where does the app store my history?</summary><p>Cleanup paths and size summaries stay on your Mac. Choose Clear Local History in Cleanup History or Storage Trends to remove them. Your files in Trash and protected folders are unaffected. <a href="https://github.com/Davin-X/project-purge/blob/main/PRIVACY.md">Privacy details</a></p></details>
 <details><summary>Is there a command-line tool?</summary><p>Yes, built from source. See the <a href="https://github.com/Davin-X/project-purge#-command-line">command-line guide</a>.</p></details>
 </div></section>
 </main>

@@ -17,10 +17,10 @@ A macOS app and command-line tool for build folders, package caches and Xcode da
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/app-light.jpg">
-  <img src="docs/images/app-dark.jpg" width="800" alt="Project Purge showing 41.72 GB reclaimable, a storage bar by category, a sidebar of categories, and caches and build folders grouped by project with their sizes">
+  <img src="docs/images/app-dark.jpg" width="800" alt="Project Purge showing 34.1 GB reclaimable, two selected dependencies, and the Tools section directly below the storage categories">
 </picture>
 
-<sub>Shown with demo data.</sub>
+<sub>Version 0.3.0 with demo data.</sub>
 
 </div>
 
@@ -44,11 +44,11 @@ each one, and how long ago build folders were last worked on.
 
 ## 🔒 Safe by design
 
-- **Read-only by default.** Scanning and planning never change a file.
+- **Read-only by default.** Scanning and planning leave the folders you inspect untouched. The app saves a local scan summary.
 - **Trash only.** Nothing is ever permanently deleted.
 - **You choose.** Only the items you select and confirm are moved.
 - **Checked twice.** Each folder is checked again just before it moves.
-- **Your work is protected.** Folders with git-tracked files, or a repository inside, stay put.
+- **Your work is protected.** Folders containing tracked work or nested repositories are protected, with narrow exceptions for clean tool-managed clones.
 
 ## 🚀 Install
 
@@ -71,8 +71,16 @@ Requires macOS 13 or later. Works on Apple Silicon and Intel.
 ### Update
 
 **Project Purge → Check for Updates…** asks GitHub for the latest release and
-offers to open the download page. Quit the app, then repeat the steps above,
-replacing the old copy. The app checks only when you choose that menu item.
+offers to open the download page. This works even if you skipped that version.
+
+Starting with 0.3.0, **Settings → Updates → Automatically check for updates**
+is on by default. The app checks GitHub once every 24 hours while running.
+Turn it off there to stop scheduled checks. A newer stable release adds **Update available** to the sidebar. Click it
+to choose **Download**, **Remind Me Later** (24 hours), or **Skip Version**.
+A requested reminder works locally even with automatic checks off.
+
+Download opens the GitHub release page. Quit the app and replace the old copy
+in Applications. The app never downloads or installs an update automatically.
 
 <details>
 <summary><b>Build from source instead</b></summary>
@@ -95,6 +103,8 @@ one there, and opens the app.
 
 ## 💻 The app
 
+Upgrading from 0.2.0? Choose **Project Purge → Check for Updates…** to find the new installer.
+
 1. **Scan.** Default developer folders are scanned. Add your own with
    **File › Add Project Folder…** or in Settings.
 2. **Review.** See a storage bar by category and how full your disk is. Filter by
@@ -111,6 +121,53 @@ The Age menu offers any age, 1, 3 or 6 months, or a custom number of days,
 months or years. You can cancel a running scan, pick a theme in Settings (⌘,),
 and copy a look-only Terminal command for some review-only items. All sizes are
 estimates.
+
+### Review and recovery
+
+- **Select Recommended** replaces the selection with eligible retired editor
+  extensions and dependencies in projects with no detected activity for 90 days.
+  For `node_modules` and `Pods`, the app requires a matching manifest or lockfile
+  and checks process working directories at scan time and again before cleanup.
+  A newly active project stops that cleanup so you can review it. This is a best-effort
+  signal. An editor or build tool can use files without working in that directory.
+  The **Show** menu can narrow the list to recommended or selected items.
+  **Clear filters** resets category, search, age and the Show menu.
+- Right-click a finding to protect its folder or project. Manage exclusions in
+  Settings or **Protected Folders**. Both the CLI and the app read
+  `~/Library/Application Support/Project Purge/protected.json`. An empty
+  `.projectpurgeignore` file protects its containing folder and descendants.
+  It does not take patterns. Protected findings remain visible for review.
+- **File › Refresh Projects Only** rescans projects and reuses eligible global
+  cache estimates. Use **Scan** for a fresh inventory. Cleanup always scans again.
+- **Cleanup History** keeps the last 20 app cleanup events. Restore works while
+  the same item remains accessible in Trash and its original parent still
+  exists. It refuses to overwrite a new file or folder. Finder’s Put Back is
+  another option if macOS denies access to Trash.
+- **Storage Trends** compares full scans of the same project folders, including
+  estimates from approximately a week and a month ago when available. Scans
+  with skipped folders cannot serve as baselines. **Clear Local History**
+  removes both trends and restore links without affecting files in Trash.
+- **Version Shelf** reviews older apps and installers. Settings also offers an
+  optional menu bar item and daily, weekly or monthly reminders while running.
+  Reminders never trigger cleanup.
+
+Additional review-only findings include Python and web framework caches,
+`.dart_tool`, `.terraform`, Kubernetes cache data, Ollama models and Xcode
+application caches. Hugging Face models under `~/.cache` are included in that
+bucket to avoid double counting.
+
+### Local data and privacy
+
+The app keeps cleanup paths, Trash locations, outcomes and project size summaries
+in `~/Library/Application Support/Project Purge/history.plist`. Protection rules
+are stored beside it in `protected.json`. Theme, reminder preferences and scan
+roots are stored in app preferences. Clearing history leaves protected folders
+and scan roots intact. The CLI reads protection rules and does not record app history.
+
+The app checks working directories locally for activity. It does not upload
+project paths, file contents, process details or scan history. Manual and scheduled
+update checks contact GitHub. See [Privacy](PRIVACY.md) for retention
+and removal details.
 
 ## 📟 Command line
 
@@ -188,20 +245,27 @@ not accepted.
   can hold binaries and credentials, not just caches.
 - A folder named `build`, `dist` or `target` is plan-only unless a project file
   (`package.json`, `Cargo.toml`, `pom.xml`, `build.gradle`, `pyproject.toml`,
-  `CMakeLists.txt` and similar) sits beside it. The same goes for `.build`
+  `CMakeLists.txt` and similar) sits beside it and a recognizable build marker
+  such as `CMakeCache.txt`, `.rustc_info.json` or `.vite/manifest.json` is present
+  inside. Other folders require their own project files, including `.build`
   (needs `Package.swift`), `.gradle` (needs a Gradle build file) and `.venv` or
   `venv` (needs `requirements.txt`, `pyproject.toml`, `setup.py` or `Pipfile`; packages you installed by hand will not come back from
   those files). None of these count directly inside your home folder.
 - Old editor extensions are only the versions VS Code (including Insiders),
   Cursor or Windsurf listed in their own `.obsolete` file. Installed extensions
   are never offered for moving, and the list is read again just before a move.
-- A build folder with a git repository inside it is plan-only. SwiftPM's own
-  dependency clones in `.build` do not count.
+- A nested Git repository makes a finding review-only. The exception is a
+  tool-managed checkout at a recognized SwiftPM, Xcode or Homebrew location
+  when Git reports a clean working tree, no stash and no commits on HEAD,
+  branches or tags outside remote-tracking history. Local edits, untracked
+  or ignored files, and inconclusive Git checks block the move. This checks
+  local Git metadata without contacting the remote.
 - A finding that is a git repository, or sits inside one, is plan-only if git
   tracks any file in it (for example a committed `dist/` in a GitHub Action, or
   committed `Pods/`). If git cannot be run or fails, the move is refused too.
 - Immediately before each move, Project Purge rechecks the canonical path,
-  device, inode, creation date, file count, and estimated bytes. A mismatch
+  device, inode, creation date, file count, estimated bytes and a fingerprint
+  of entry paths, inodes, sizes and change times. A mismatch
   aborts that item, leaves it in place, and is reported as a failure. The app
   also refuses a folder that was replaced after you confirmed it.
 - Moves use the macOS Trash only. There is no permanent-delete fallback. If the
@@ -324,6 +388,16 @@ Command Line Tools, run SwiftPM with the Xcode developer directory:
 ```sh
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 ```
+
+For a separate local app build, run `PREVIEW=1 ./scripts/build-app.sh`.
+For a synthetic scan benchmark, build the CLI and run
+`python3 scripts/benchmark-scan.py .build/debug/project-purge`.
+
+Local packaging uses ad-hoc signing by default. For a notarized disk image,
+set `SIGN_IDENTITY` to a Developer ID Application signing identity and
+`NOTARY_PROFILE` to an existing notarytool keychain profile before running
+`./scripts/package-dmg.sh`. This submits the signed disk image to Apple and
+staples the ticket. The default release workflow has no signing credentials.
 
 To publish a release, push a version tag from `main`. GitHub Actions runs the
 tests, builds the installer and attaches it to a new release. `v0.0.x` tags are
