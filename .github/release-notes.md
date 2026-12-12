@@ -25,12 +25,17 @@ The app window has been redesigned. What can be moved to the Trash, and how, is 
 
 1. Download **ProjectPurge.dmg** below and open it.
 2. Drag **Project Purge** onto **Applications**.
-3. The app is not notarized by Apple, so macOS blocks it the first time. Run this once in Terminal:
+3. Open it from Applications.
 
-   ```
-   xattr -dr com.apple.quarantine "/Applications/Project Purge.app"
-   ```
+**First launch:** macOS blocks the app because it isn't notarized by Apple.
 
-4. Open Project Purge.
+1. Open the app once and close the message.
+2. Go to **System Settings → Privacy & Security** and click **Open Anyway**.
+
+Still blocked? If you downloaded it from this page, run this in Terminal:
+
+```
+xattr -dr com.apple.quarantine "/Applications/Project Purge.app"
+```
 
 To update, quit the app and repeat these steps, replacing the old copy. Requires macOS 13 or later.
