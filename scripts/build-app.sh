@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds "Project Purge.app" into .build/app/ from the ProjectPurgeApp target.
 # UNIVERSAL=1 builds for Apple Silicon and Intel (needs full Xcode).
-# shortcut: ad-hoc signed, so downloads need the quarantine step; use a Developer ID and notarization to remove it.
+# Set SIGN_IDENTITY for Developer ID signing. PREVIEW=1 keeps the standard build intact.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -14,6 +14,7 @@ swift build "$@" --product ProjectPurgeApp
 BIN="$(swift build "$@" --show-bin-path)/ProjectPurgeApp"
 
 APP=".build/app/Project Purge.app"
+if [ "${PREVIEW:-}" = 1 ]; then APP=".build/preview/Project Purge.app"; fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/ProjectPurgeApp"
@@ -39,6 +40,10 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-codesign --force --sign - "$APP"
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+    codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"
+else
+    codesign --force --sign - "$APP"
+fi
 codesign --verify "$APP"
 echo "Built $APP"

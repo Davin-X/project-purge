@@ -108,7 +108,7 @@ final class CleanupTests: XCTestCase {
     func testPlanSelectsFindingWithoutMoving() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("target")
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
 
             let plan = CleanupEngine.makePlan(
                 selections: [target.path], configuration: configuration(root)
@@ -125,7 +125,7 @@ final class CleanupTests: XCTestCase {
     func testUnreadableDefaultRootDoesNotBlockOtherCleanup() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("app/target")
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
             let locked = root.appendingPathComponent("locked")
             try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
             try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
@@ -162,7 +162,7 @@ final class CleanupTests: XCTestCase {
     func testPlanRejectsDuplicateSelection() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("target")
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
 
             let plan = CleanupEngine.makePlan(
                 selections: [target.path, target.path], configuration: configuration(root)
@@ -175,7 +175,7 @@ final class CleanupTests: XCTestCase {
     func testExecuteMovesSelectionThroughInjectedMover() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("target")
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
 
             let plan = CleanupEngine.makePlan(
                 selections: [target.path], configuration: configuration(root)
@@ -248,13 +248,13 @@ final class CleanupTests: XCTestCase {
     func testReplacedFolderNeedsNewConfirmation() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("target")
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
             let shown = ProjectPurgeScanner.scan(configuration(root)).items.map(\.identity)
             XCTAssertTrue(CleanupEngine.makePlan(
                 selections: [target.path], configuration: configuration(root), confirmed: shown).issues.isEmpty)
 
             try FileManager.default.moveItem(at: target, to: root.appendingPathComponent("target-old"))
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
             let plan = CleanupEngine.makePlan(
                 selections: [target.path], configuration: configuration(root), confirmed: shown)
             let mover = RecordingMover()
@@ -262,6 +262,16 @@ final class CleanupTests: XCTestCase {
             XCTAssertFalse(plan.issues.isEmpty)
             XCTAssertTrue(mover.trashed.isEmpty)
         }
+    }
+
+    private func makeCleanClone(at clone: URL, root: URL) throws {
+        let source = root.appendingPathComponent("source-" + UUID().uuidString)
+        try writeFile(source.appendingPathComponent("main.swift"))
+        try git(["init", "-q"], in: source)
+        try git(["add", "main.swift"], in: source)
+        try git(["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                 "commit", "--no-gpg-sign", "-qm", "fixture"], in: source)
+        try git(["clone", "-q", "--no-hardlinks", source.path, clone.path], in: root)
     }
 
     func testBuildFolderHoldingARepositoryIsPlanOnly() throws {
@@ -273,14 +283,42 @@ final class CleanupTests: XCTestCase {
             try git(["add", "main.swift"], in: checkout)
             // A worktree or submodule has a `.git` file instead of a folder.
             try writeFile(root.appendingPathComponent("dist/sub/.git"))
-            // SwiftPM's own dependency clones do not count.
+            // SwiftPM makes these clones again, so they do not hold the folder back.
             try writeFile(root.appendingPathComponent("Package.swift"))
-            try writeFile(root.appendingPathComponent(".build/checkouts/dep/.git/HEAD"))
+            let dep = root.appendingPathComponent(".build/checkouts/dep")
+            try makeCleanClone(at: dep, root: root)
 
             let items = ProjectPurgeScanner.scan(configuration(root)).items
             let movable = CleanupEngine.moveableIDs(items)
-            XCTAssertEqual(items.filter { movable.contains($0.id) }.map(\.name), [".build"])
             XCTAssertEqual(items.count, 3)
+            XCTAssertEqual(items.filter { movable.contains($0.id) }.map { URL(fileURLWithPath: $0.path).lastPathComponent },
+                           [".build"])
+            try writeFile(dep.appendingPathComponent("local.swift"))
+            let plan = CleanupEngine.makePlan(selections: [root.appendingPathComponent(".build").path],
+                configuration: configuration(root))
+            XCTAssertFalse(CleanupEngine.executionIssues(for: plan).isEmpty)
+            let mover = RecordingMover()
+            _ = CleanupEngine.execute(plan: plan, configuration: configuration(root), mover: mover)
+            XCTAssertTrue(mover.trashed.isEmpty)
+        }
+    }
+
+    func testOnlyToolMadeClonesAreIgnored() throws {
+        try withTemporaryDirectory { root in
+            let pip = root.appendingPathComponent("Library/Caches/pip")
+            try writeFile(pip.appendingPathComponent("src/work/.git/HEAD"))
+            let brew = root.appendingPathComponent("Library/Caches/Homebrew")
+            try makeCleanClone(at: brew.appendingPathComponent("tool--git"), root: root)
+            let derived = root.appendingPathComponent("DerivedData")
+            try makeCleanClone(at: derived.appendingPathComponent("App-x/SourcePackages/checkouts/dep"), root: root)
+
+            var issues: [ScanIssue] = []
+            var links = Set<FileKey>()
+            let repositories = [pip, brew, derived].map {
+                MeasurementEngine.measure($0, maxEntries: 1000, seenHardLinks: &links,
+                                          issues: &issues).containsRepository
+            }
+            XCTAssertEqual(repositories, [true, false, false])
         }
     }
 
@@ -415,7 +453,7 @@ final class CleanupTests: XCTestCase {
     func testExecuteAbortsWhenIdentityChanged() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("target")
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
 
             let plan = CleanupEngine.makePlan(
                 selections: [target.path], configuration: configuration(root)
@@ -424,7 +462,7 @@ final class CleanupTests: XCTestCase {
             try FileManager.default.moveItem(
                 at: target, to: root.appendingPathComponent("target-old")
             )
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
 
             let mover = RecordingMover()
             let result = CleanupEngine.execute(
@@ -439,7 +477,7 @@ final class CleanupTests: XCTestCase {
     func testExecuteAbortsWhenContentsChanged() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("target")
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
 
             let plan = CleanupEngine.makePlan(
                 selections: [target.path], configuration: configuration(root)
@@ -459,7 +497,7 @@ final class CleanupTests: XCTestCase {
     func testExecuteReportsMoverFailure() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("target")
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
 
             let plan = CleanupEngine.makePlan(
                 selections: [target.path], configuration: configuration(root)
@@ -477,7 +515,7 @@ final class CleanupTests: XCTestCase {
 
     func testCancellationStopsBeforeNextItem() throws {
         try withTemporaryDirectory { root in
-            try writeFile(root.appendingPathComponent("target/a.bin"))
+            try writeFile(root.appendingPathComponent("target/.rustc_info.json"))
             try writeFile(root.appendingPathComponent("node_modules/b.bin"))
 
             let box = CancellationBox()
@@ -506,7 +544,7 @@ final class CleanupTests: XCTestCase {
     func testExecuteRefusesPlanWithIssues() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("target")
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
             let plan = CleanupEngine.makePlan(
                 selections: [target.path, root.appendingPathComponent("missing").path],
                 configuration: configuration(root)
@@ -528,7 +566,7 @@ final class CleanupTests: XCTestCase {
     func testPlanReportsScanIssuesAndCleanBlocks() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("target")
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
             let missing = root.deletingLastPathComponent()
                 .appendingPathComponent("missing-\(UUID().uuidString)")
             let config = ScanConfiguration(
@@ -584,7 +622,7 @@ final class CleanupTests: XCTestCase {
     func testCancellationDuringRevalidationReportsCancelled() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("target")
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
             let plan = CleanupEngine.makePlan(
                 selections: [target.path], configuration: configuration(root)
             )
@@ -609,7 +647,7 @@ final class CleanupTests: XCTestCase {
     func testCancelledRevalidationStopsEvenIfCancelClears() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("target")
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
             let plan = CleanupEngine.makePlan(
                 selections: [target.path], configuration: configuration(root)
             )
@@ -680,7 +718,7 @@ final class CleanupTests: XCTestCase {
             let target = sub.appendingPathComponent("target")
             try writeFile(sub.appendingPathComponent("package.json"))
             try writeFile(dist.appendingPathComponent("index.js"))
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
             try git(["add", "packages/app/dist/index.js"], in: root)
 
             let summary = ProjectPurgeScanner.scan(customRoots: [sub])
@@ -693,7 +731,7 @@ final class CleanupTests: XCTestCase {
     func testDepthLimitDoesNotBlockPlan() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("target")
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
             try writeFile(root.appendingPathComponent("a/b/file"))
             let config = ScanConfiguration(roots: [root], rootsAreExplicit: true, maxDepth: 1)
 
@@ -712,6 +750,8 @@ final class CleanupTests: XCTestCase {
             XCTAssertFalse(CleanupEngine.isMoveable(item))
 
             try writeFile(photos.appendingPathComponent("package.json"))
+            XCTAssertFalse(CleanupEngine.isMoveable(item))
+            try writeFile(photos.appendingPathComponent("build/CMakeCache.txt"))
             XCTAssertTrue(CleanupEngine.isMoveable(item))
         }
     }
@@ -720,7 +760,7 @@ final class CleanupTests: XCTestCase {
         try withTemporaryDirectory { root in
             try git(["init", "-q"], in: root)
             let target = root.appendingPathComponent("target")
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
 
             let plan = CleanupEngine.makePlan(
                 selections: [target.path], configuration: configuration(root)
@@ -740,7 +780,7 @@ final class CleanupTests: XCTestCase {
             let tracked = root.appendingPathComponent("dist")
             let untracked = root.appendingPathComponent("target")
             try writeFile(tracked.appendingPathComponent("index.js"))
-            try writeFile(untracked.appendingPathComponent("a.bin"))
+            try writeFile(untracked.appendingPathComponent(".rustc_info.json"))
             try git(["add", "dist/index.js"], in: root)
 
             let summary = ProjectPurgeScanner.scan(customRoots: [root])
@@ -756,7 +796,7 @@ final class CleanupTests: XCTestCase {
     func testUnrelatedScanIssueDoesNotBlockPlan() throws {
         try withTemporaryDirectory { root in
             let target = root.appendingPathComponent("target")
-            try writeFile(target.appendingPathComponent("a.bin"))
+            try writeFile(target.appendingPathComponent(".rustc_info.json"))
             let locked = root.appendingPathComponent("locked")
             try writeFile(locked.appendingPathComponent("inner/x"))
             try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
@@ -770,6 +810,89 @@ final class CleanupTests: XCTestCase {
             )
             XCTAssertTrue(plan.issues.isEmpty, "\(plan.issues)")
             XCTAssertEqual(plan.items.count, 1)
+        }
+    }
+}
+
+extension CleanupTests {
+    func testNestedRepositoryBlocksCachesAndExtensions() throws {
+        try withTemporaryDirectory { root in
+            for name in ["Library/Caches/pip", "Library/Caches/Codex", "Library/Developer/Xcode/DerivedData"] {
+                let folder = root.appendingPathComponent(name)
+                try writeFile(folder.appendingPathComponent("project/.git/HEAD"))
+                let plan = CleanupEngine.makePlan(selections: [folder.path], configuration: configuration(folder))
+                XCTAssertTrue(try XCTUnwrap(plan.items.first).item.containsRepository)
+                let mover = RecordingMover()
+                let result = CleanupEngine.execute(plan: plan, configuration: configuration(folder),
+                    mover: mover, xcodeRunning: { false }, home: root)
+                XCTAssertEqual(result.failures, 1)
+                XCTAssertTrue(mover.trashed.isEmpty)
+            }
+            let extensions = root.appendingPathComponent(".vscode/extensions")
+            try writeFile(extensions.appendingPathComponent("demo-1.0.0/src/.git"))
+            try Data(#"{"demo-1.0.0":true}"#.utf8).write(to: extensions.appendingPathComponent(".obsolete"))
+            let old = try XCTUnwrap(ProjectPurgeScanner.scan(configuration(extensions)).items.first)
+            XCTAssertFalse(CleanupEngine.isMoveable(old))
+        }
+    }
+
+    func testProtectionAtAncestorAndInsideFinding() throws {
+        try withTemporaryDirectory { root in
+            let folder = root.appendingPathComponent("node_modules")
+            try writeFile(folder.appendingPathComponent("lib/data"))
+            let plan = CleanupEngine.makePlan(selections: [folder.path], configuration: configuration(root))
+            XCTAssertTrue(CleanupEngine.executionIssues(for: plan).isEmpty)
+            try writeFile(root.appendingPathComponent(".projectpurgeignore"))
+            let mover = RecordingMover()
+            _ = CleanupEngine.execute(plan: plan, configuration: configuration(root), mover: mover)
+            XCTAssertTrue(mover.trashed.isEmpty)
+            try FileManager.default.removeItem(at: root.appendingPathComponent(".projectpurgeignore"))
+            try writeFile(folder.appendingPathComponent("lib/.projectpurgeignore"))
+            let item = try XCTUnwrap(ProjectPurgeScanner.scan(configuration(root)).items.first)
+            XCTAssertFalse(CleanupEngine.isMoveable(item))
+            XCTAssertTrue(Protection.blocks(folder.path, paths: [folder.path + "/lib"]))
+            XCTAssertFalse(Protection.blocks(folder.path, paths: [folder.path + "-old"]))
+        }
+    }
+
+    func testSameSizeReplacementDoesNotMove() throws {
+        try withTemporaryDirectory { root in
+            let folder = root.appendingPathComponent("node_modules")
+            let file = folder.appendingPathComponent("data")
+            try writeFile(file)
+            let plan = CleanupEngine.makePlan(selections: [folder.path], configuration: configuration(root))
+            try Data(repeating: 0x42, count: 16).write(to: file, options: .atomic)
+            let mover = RecordingMover()
+            let result = CleanupEngine.execute(plan: plan, configuration: configuration(root), mover: mover)
+            XCTAssertEqual(result.failures, 1)
+            XCTAssertTrue(mover.trashed.isEmpty)
+        }
+    }
+
+    func testCancelledSafetyChecksNeverEnableUncheckedRows() throws {
+        try withTemporaryDirectory { root in
+            try writeFile(root.appendingPathComponent("dist/notes.md"))
+            try writeFile(root.appendingPathComponent("node_modules/a"))
+            let items = ProjectPurgeScanner.scan(configuration(root)).items
+            XCTAssertEqual(CleanupEngine.moveBlocks(items, isCancelled: { true }).count, 2)
+            XCTAssertEqual(items.filter(CleanupEngine.isMoveable).map(\.name), ["node_modules"])
+        }
+    }
+
+    func testProjectRefreshReusesOnlyGlobalMeasurements() throws {
+        try withTemporaryDirectory { root in
+            let cache = root.appendingPathComponent(".npm")
+            try writeFile(cache.appendingPathComponent("data"))
+            try writeFile(root.appendingPathComponent("node_modules/data"))
+            let config = ScanConfiguration(roots: [root, cache], rootsAreExplicit: false)
+            let first = ProjectPurgeScanner.scan(config)
+            try writeFile(cache.appendingPathComponent("new"))
+            try writeFile(root.appendingPathComponent("node_modules/new"))
+            let refresh = ProjectPurgeScanner.refreshProjects(config, previous: first.items)
+            XCTAssertEqual(refresh.items.first { $0.name == ".npm" }?.fileCount, 1)
+            XCTAssertEqual(refresh.items.first { $0.name == "node_modules" }?.fileCount, 2)
+            let plan = CleanupEngine.makePlan(selections: [cache.path], configuration: config)
+            XCTAssertEqual(plan.items.first?.inventory.fileCount, 2)
         }
     }
 }

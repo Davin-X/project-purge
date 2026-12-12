@@ -5,7 +5,12 @@ public struct PlanInventory: Sendable, Codable, Hashable {
     public let fileCount: Int
     public let estimatedAllocatedBytes: UInt64
 
-    public init(fileCount: Int, estimatedAllocatedBytes: UInt64) {
+    // Execution requires a fresh in-process plan. Never persist random Hasher output.
+    var fingerprint: Int? = nil
+    private enum CodingKeys: CodingKey { case fileCount, estimatedAllocatedBytes }
+
+    public init(fileCount: Int, estimatedAllocatedBytes: UInt64, fingerprint: Int? = nil) {
+        self.fingerprint = fingerprint
         self.fileCount = fileCount
         self.estimatedAllocatedBytes = estimatedAllocatedBytes
     }
@@ -163,7 +168,7 @@ public enum CleanupEngine {
                 continue
             }
 
-            if let shown = confirmedByPath[item.path], shown != item.identity {
+            if !confirmed.isEmpty, confirmedByPath[item.path] != item.identity {
                 issues.append(ScanIssue(
                     path: path,
                     message: "This folder was replaced after you confirmed it. Check it and confirm again."
@@ -204,7 +209,7 @@ public enum CleanupEngine {
                 item: item,
                 inventory: PlanInventory(
                     fileCount: measurement.fileCount,
-                    estimatedAllocatedBytes: measurement.allocatedBytes
+                    estimatedAllocatedBytes: measurement.allocatedBytes, fingerprint: measurement.fingerprint
                 )
             ))
         }
@@ -262,10 +267,17 @@ public enum CleanupEngine {
 
     /// Why each plan-only finding cannot be moved. Findings not listed can be.
     public static func moveBlocks(_ items: [PurgeItem],
-                                  xcodeRunning: () -> Bool = isXcodeRunning) -> [FindingIdentity: String] {
+                                  xcodeRunning: () -> Bool = isXcodeRunning,
+                                  isCancelled: () -> Bool = { false }) -> [FindingIdentity: String] {
         var git = GitTrackedFiles()
         var blocks: [FindingIdentity: String] = [:]
-        for item in items { blocks[item.id] = moveBlock(item, git: &git, xcodeRunning: xcodeRunning) }
+        for item in items {
+            if isCancelled() {
+                for unchecked in items { blocks[unchecked.id] = "Safety checks cancelled, plan-only" }
+                break
+            }
+            blocks[item.id] = moveBlock(item, git: &git, xcodeRunning: xcodeRunning)
+        }
         return blocks
     }
 
@@ -349,6 +361,14 @@ public enum CleanupEngine {
                 continue
             }
 
+            // The Git index and protection policy can change while measuring.
+            var fresh = GitTrackedFiles()
+            if let reason = moveBlock(entry.item, git: &fresh, xcodeRunning: { false }, home: home) {
+                results.append(CleanupResultItem(path: entry.item.path, category: entry.item.category,
+                    outcome: .failed, message: reason, trashedPath: nil))
+                continue
+            }
+            if configuration.isCancelled?() ?? false { cancelled = true; break }
             do {
                 let trashed = try mover.trash(URL(fileURLWithPath: entry.item.path))
                 results.append(CleanupResultItem(
@@ -400,9 +420,14 @@ public enum CleanupEngine {
         if item.category == .buildFolder, ProjectMarkers.isMissing(for: canonicalPath(item.path)) {
             return "No project file (package.json, Package.swift, requirements.txt, ...) beside this folder, plan-only"
         }
-        if item.category == .buildFolder, item.containsRepository {
+        if item.containsRepository {
             return "A git repository is inside this folder, plan-only"
         }
+        guard let paths = git.protectedPaths, item.containsProtection != true,
+              !Protection.blocks(item.path, paths: paths) else {
+            return "Protected folder or incomplete safety check, plan-only"
+        }
+        if item.category == .buildFolder, let reason = ProjectMarkers.outputBlock(item.path) { return reason }
         // Check the folder and every parent, not just item.project: the folder can
         // be a repository itself, or the scan root can sit inside one.
         var directory = URL(fileURLWithPath: canonicalPath(item.path))
@@ -422,6 +447,7 @@ public enum CleanupEngine {
     /// Caches one `git ls-files` result per repository for a scan or clean run.
     /// A nil result means git could not check; callers treat that as tracked.
     private struct GitTrackedFiles {
+        let protectedPaths = try? Protection.paths()
         private var repositories: [String: Set<String>?] = [:]
 
         mutating func hasNoTrackedFiles(_ path: String, in repository: String) -> Bool {
@@ -506,7 +532,10 @@ public enum CleanupEngine {
         if measurement.cancelled { return .cancelled }
         if measurement.limitHit { return .failed("Selection exceeds the measurement limit.") }
         if !measurementIssues.isEmpty { return .failed("Could not fully read the selected path.") }
-        guard measurement.fileCount == entry.inventory.fileCount,
+        guard !measurement.containsRepository, !measurement.containsProtection,
+              FindingIdentity.make(for: url) == entry.item.identity,
+              measurement.fingerprint == entry.inventory.fingerprint,
+              measurement.fileCount == entry.inventory.fileCount,
               measurement.allocatedBytes == entry.inventory.estimatedAllocatedBytes else {
             return .failed("Contents changed since the plan.")
         }

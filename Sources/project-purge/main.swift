@@ -110,7 +110,7 @@ func planText(_ plan: CleanupPlan) -> String {
         lines.append("No findings selected.")
     }
     // One git check per repository, not one per listed finding.
-    let moveable = CleanupEngine.moveableIDs(plan.items.map(\.item))
+    let blocks = CleanupEngine.moveBlocks(plan.items.map(\.item))
     for entry in plan.items {
         lines.append("\(entry.item.category.rawValue.padding(toLength: 14, withPad: " ", startingAt: 0)) \(entry.item.size.padding(toLength: 9, withPad: " ", startingAt: 0)) \(entry.item.path)")
         let bytes = ByteCountFormatter.string(
@@ -119,8 +119,8 @@ func planText(_ plan: CleanupPlan) -> String {
         let device = entry.item.identity.device.map(String.init) ?? "?"
         let inode = entry.item.identity.inode.map(String.init) ?? "?"
         lines.append("  inventory: \(entry.inventory.fileCount) files, \(bytes); identity dev \(device), inode \(inode)")
-        if !moveable.contains(entry.item.id) {
-            lines.append("  plan-only: this path will not be moved")
+        if let reason = blocks[entry.item.id] {
+            lines.append("  plan-only: this path will not be moved (\(reason))")
         }
     }
     lines.append("")

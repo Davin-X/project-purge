@@ -19,6 +19,9 @@ public struct DefaultDetector: Sendable {
             return DetectorMatch(category: .xcodeArchive, evidence: "matched archive `\(name)`")
         }
         switch name {
+        case ".vite", ".svelte-kit", ".webpack", ".dart_tool", "__pycache__", ".pytest_cache",
+             ".mypy_cache", ".ruff_cache", ".terraform", ".angular":
+            return DetectorMatch(category: .buildFolder, evidence: "Possible generated data, review before removing")
         case "node_modules", "Pods", "target", "build", "dist",
              ".next", ".turbo", ".parcel-cache", ".nuxt",
              ".build", ".gradle", ".venv", "venv":
@@ -50,6 +53,26 @@ enum ProjectMarkers {
         ".build": ["Package.swift"], ".gradle": gradle,
         ".venv": python, "venv": python,
     ]
+
+    static func outputBlock(_ path: String) -> String? {
+        let folder = URL(fileURLWithPath: path)
+        let evidence: [String]
+        switch folder.lastPathComponent {
+        case "target": evidence = [".rustc_info.json", "maven-status", "streams"]
+        case "build": evidence = ["CMakeCache.txt", "build.ninja", "intermediates", "classes"]
+        case "dist": evidence = [".vite/manifest.json", "manifest.webmanifest"]
+        case ".vite", ".svelte-kit", ".webpack", ".dart_tool", "__pycache__", ".pytest_cache",
+             ".mypy_cache", ".ruff_cache", ".terraform", ".angular":
+            return "Additional project data is review only"
+        default: return nil
+        }
+        guard evidence.contains(where: { name in
+            let marker = folder.appendingPathComponent(name)
+            return marker.resolvingSymlinksInPath().path == marker.path &&
+                FileManager.default.fileExists(atPath: marker.path)
+        }) else { return "No recognized generated output inside this folder, plan-only" }
+        return nil
+    }
 
     static func isMissing(for path: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
         let url = URL(fileURLWithPath: path)
@@ -84,6 +107,10 @@ public enum RootProviders {
 
     // Longest suffixes first so a nested cache path is not shadowed.
     private static let providers: [Provider] = [
+        .init(pathSuffix: "/.cache/huggingface", category: .appCache, evidence: "Hugging Face models", isMoveable: false),
+        .init(pathSuffix: "/.ollama/models", category: .appCache, evidence: "Ollama models", isMoveable: false),
+        .init(pathSuffix: "/.kube/cache", category: .appCache, evidence: "Kubernetes cache", isMoveable: false),
+        .init(pathSuffix: "/Library/Caches/com.apple.dt.Xcode", category: .xcodeCache, evidence: "Xcode application cache", isMoveable: false),
         .init(pathSuffix: "/Library/Group Containers/HUAQ24HBR6.dev.orbstack",
               category: .containerData, evidence: "OrbStack data"),
         .init(pathSuffix: "/Library/Developer/Xcode/visionOS DeviceSupport",
@@ -176,9 +203,12 @@ public enum RootProviders {
     }
 
     public static func match(for url: URL) -> DetectorMatch? {
-        provider(for: url).map {
-            DetectorMatch(category: $0.category, evidence: $0.evidence)
+        guard let provider = provider(for: url) else { return nil }
+        if provider.pathSuffix == "/.cache",
+           FileManager.default.fileExists(atPath: url.appendingPathComponent("huggingface/hub").path) {
+            return DetectorMatch(category: provider.category, evidence: "User cache including Hugging Face models")
         }
+        return DetectorMatch(category: provider.category, evidence: provider.evidence)
     }
 
     /// False only for a configured provider root that must not be trashed

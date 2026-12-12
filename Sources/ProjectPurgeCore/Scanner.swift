@@ -56,6 +56,9 @@ public struct PurgeItem: Identifiable, Sendable, Codable {
     /// A git checkout sits inside, so the folder may hold work that exists nowhere else.
     public let containsRepository: Bool
 
+    public let containsProtection: Bool?
+    let hasHardLinks: Bool?
+
     public var id: FindingIdentity { identity }
 
     public var size: String {
@@ -80,7 +83,7 @@ public struct PurgeItem: Identifiable, Sendable, Codable {
                 category: PurgeCategory, estimatedAllocatedBytes: UInt64,
                 fileCount: Int = 0, evidence: String = "", detail: String,
                 project: ProjectReference? = nil, lastModified: Date? = nil,
-                containsRepository: Bool = false) {
+                containsRepository: Bool = false, containsProtection: Bool = false, hasHardLinks: Bool = false) {
         self.identity = identity
         self.name = name
         self.path = path
@@ -92,6 +95,8 @@ public struct PurgeItem: Identifiable, Sendable, Codable {
         self.project = project
         self.lastModified = lastModified
         self.containsRepository = containsRepository
+        self.containsProtection = containsProtection ? true : nil
+        self.hasHardLinks = hasHardLinks ? true : nil
     }
 }
 
@@ -251,6 +256,18 @@ public enum ProjectPurgeScanner {
     }
 
     public static func scan(_ configuration: ScanConfiguration) -> PurgeScanSummary {
+        scan(configuration, cachedProviders: [:])
+    }
+
+    /// Display only. Refresh project trees while retaining previously measured global buckets.
+    /// Cleanup plans always call scan(_:) with no cached measurements.
+    public static func refreshProjects(_ configuration: ScanConfiguration, previous: [PurgeItem]) -> PurgeScanSummary {
+        let cached = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return scan(configuration, cachedProviders: cached)
+    }
+
+    private static func scan(_ configuration: ScanConfiguration,
+                             cachedProviders: [FindingIdentity: PurgeItem]) -> PurgeScanSummary {
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser
         let detector = DefaultDetector()
@@ -350,7 +367,9 @@ public enum ProjectPurgeScanner {
                 detail: relative(url),
                 project: project,
                 lastModified: lastModified(for: url, category: category),
-                containsRepository: measurement.containsRepository
+                containsRepository: measurement.containsRepository,
+                containsProtection: measurement.containsProtection || measurement.limitHit || measurement.cancelled,
+                hasHardLinks: measurement.hasHardLinks
             ))
         }
 
@@ -385,6 +404,12 @@ public enum ProjectPurgeScanner {
 
             // Provider roots are reported as one bucket, not descended.
             if let match = RootProviders.match(for: rootURL) {
+                let identity = FindingIdentity.make(for: rootURL)
+                if let cached = cachedProviders[identity], cached.category == match.category,
+                   cached.containsProtection != true, cached.hasHardLinks != true {
+                    items.append(cached)
+                    continue
+                }
                 record(rootURL, name: rootURL.lastPathComponent,
                        category: match.category, evidence: match.evidence, project: nil)
                 reportProgress(rootURL.path, force: true)

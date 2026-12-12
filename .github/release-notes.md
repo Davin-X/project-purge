@@ -1,25 +1,28 @@
-## What's new in 0.2.0
+## What's new in 0.3.0
 
-The app window has been redesigned. What can be moved to the Trash, and how, is unchanged.
+Project Purge now helps you choose what to clean, protect active projects and
+restore items from Trash. No cleanup runs automatically.
 
-### New features
-- Search from the toolbar (⌘F).
-- Sort the list by name, modified date or size.
-- Fold project groups away.
-- Keyboard control: after clicking a row, the arrow keys move, Space ticks and ⌘A selects all.
-- Sidebar categories are grouped into sections.
-- A group's checkbox shows a dash when only some of its items are selected.
+### Review and recover
 
-### Improvements
-- A native macOS look with calmer colors and better contrast.
-- The header shows reclaimable, total detected and available space instead of the disk ring.
-- The theme and Settings buttons left the toolbar. Both are in Settings (⌘,).
-- Items outside a project are grouped by their folder. Only known cache locations appear under "Global caches".
-- Clearer wording, including "review only" and the Move to Trash confirmation.
+- **Select Recommended** highlights retired extensions and eligible dependencies in older projects. Review every path before confirming.
+- **Protected Folders** and `.projectpurgeignore` keep selected locations safe in both the app and CLI.
+- **Cleanup History** shows the last 20 cleanup attempts. Restore checks that the original parent and Trash item are unchanged and refuses to overwrite files.
+- **Storage Trends** compares complete scans of the same folders. **Version Shelf** lists older apps and installers for review.
 
-### Fixes
-- Adding or removing a folder during a scan now rescans with the new folder list.
-- The extra focus box around the sidebar is gone (macOS 14 and later).
+### Safer cleanup
+
+- Nested repositories block cleanup. Tool-managed SwiftPM, Xcode and Homebrew clones need a clean Git check before they can move.
+- Ambiguous build folders need evidence of generated output. The app rechecks project activity before cleanup.
+- New review-only findings include Python, web framework, Kubernetes and model caches.
+
+### Interface and performance
+
+- The sidebar keeps text at a fixed size and groups tools directly below the storage categories. Clear filters resets the current view.
+- Refresh Projects Only reuses eligible global cache estimates. A full scan refreshes all sizes.
+- Settings offers an optional menu bar item and scan reminders while the app is running.
+- Daily GitHub checks are on by default. New versions appear in the sidebar. Download, request a reminder in 24 hours or skip a version. Turn checks off in Settings → Updates. Installation stays manual.
+- Scan summaries and cleanup history stay on your Mac. Clear Local History removes both without changing Trash.
 
 ## Install
 
