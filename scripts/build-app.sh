@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds "Project Purge.app" into .build/app/ from the ProjectPurgeApp target.
+# Builds "Project Purge.app" into .build/app/ from the ProjectPurgeApp target,
+# with the project-purge command-line tool beside it in Contents/MacOS.
 # UNIVERSAL=1 builds for Apple Silicon and Intel (needs full Xcode).
 # Set SIGN_IDENTITY for Developer ID signing. PREVIEW=1 keeps the standard build intact.
 set -eu
@@ -11,13 +12,14 @@ VERSION="${VERSION:-0.1.0}"
 set -- -c release
 [ -z "${UNIVERSAL:-}" ] || set -- "$@" --arch arm64 --arch x86_64
 swift build "$@" --product ProjectPurgeApp
-BIN="$(swift build "$@" --show-bin-path)/ProjectPurgeApp"
+swift build "$@" --product project-purge
+BIN="$(swift build "$@" --show-bin-path)"
 
 APP=".build/app/Project Purge.app"
 if [ "${PREVIEW:-}" = 1 ]; then APP=".build/preview/Project Purge.app"; fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/ProjectPurgeApp"
+cp "$BIN/ProjectPurgeApp" "$BIN/project-purge" "$APP/Contents/MacOS/"
 cp assets/AppIcon.icns "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<EOF
@@ -40,10 +42,16 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
+# Nested code is signed before the bundle that contains it.
+CLI="$APP/Contents/MacOS/project-purge"
 if [ -n "${SIGN_IDENTITY:-}" ]; then
+    codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$CLI"
     codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"
 else
+    codesign --force --sign - "$CLI"
     codesign --force --sign - "$APP"
 fi
-codesign --verify "$APP"
+codesign --verify --deep --strict "$APP"
+# Fails the release if the bundled tool cannot start; --help exits 64 (usage).
+"$CLI" --help >/dev/null || [ $? -eq 64 ]
 echo "Built $APP"
