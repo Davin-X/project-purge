@@ -169,7 +169,10 @@ struct ToolView: View {
                         }
                     }
                 case .history, .results:
-                    if tool == .results { Text(model.cleanupReport ?? "").textSelection(.enabled) }
+                    if tool == .results {
+                        Text(model.cleanupReport ?? "").textSelection(.enabled)
+                        if model.sharedBytes > 0 { ShareCardOffer(bytes: model.sharedBytes, copied: $model.cardCopied) }
+                    }
                     if let problem = model.historyProblem { Text(problem).foregroundStyle(.orange) }
                     if model.journal.events.isEmpty { Text("No cleanup history yet.") }
                     ForEach(model.journal.events.prefix(tool == .results ? 1 : 20)) { event in
