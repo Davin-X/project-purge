@@ -61,6 +61,9 @@
 <li>Drag <b>Project Purge</b> onto <b>Applications</b>.</li>
 <li>Open Project Purge once. If macOS blocks this unnotarized build, close the message, then choose <b>System Settings → Privacy &amp; Security → Open Anyway</b> for the copy you downloaded from GitHub.</li>
 </ol>
+<p>Or install with Homebrew, which also adds the <code>project-purge</code> command. The second line unblocks this unnotarized app; run it again after each upgrade.</p>
+<pre><code>brew install --cask davin-x/tap/project-purge
+xattr -dr com.apple.quarantine "/Applications/Project Purge.app"</code></pre>
 <p>Then open Project Purge. Prefer to build it yourself? See the <a href="https://github.com/Davin-X/project-purge#-install">README</a>.</p>
 </div></section>
 

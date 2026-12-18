@@ -68,6 +68,17 @@ Requires macOS 13 or later. Works on Apple Silicon and Intel.
 
 4. Open Project Purge.
 
+### Homebrew
+
+```sh
+brew install --cask davin-x/tap/project-purge
+xattr -dr com.apple.quarantine "/Applications/Project Purge.app"
+```
+
+This installs the app and the `project-purge` command. The second line unblocks
+both, since the app is not notarized. Run it again after
+`brew upgrade --cask project-purge`.
+
 ### Update
 
 **Project Purge → Check for Updates…** asks GitHub for the latest release and
