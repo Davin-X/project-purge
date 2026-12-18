@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/icon.svg" width="128" alt="Project Purge icon">
+<img src="docs/icon.svg" width="128" alt="Project Purge icon">
 
 # Project Purge
 
@@ -196,8 +196,8 @@ project-purge --version-shelf [--json]
   visionOS), CoreSimulator `Devices`, Android SDK and emulators, Docker,
   OrbStack, Colima and Lima data, pnpm/npm/Yarn/Bun/Cargo/SwiftPM/CocoaPods/
   Gradle/Maven/Go/pip/Dart/NuGet caches, Homebrew and Playwright downloads, Rust
-  toolchains, Claude, Codex and OpenCode caches, `~/Library/Logs`, old VS Code
-  and Cursor extension versions, and `~/.cache`. Missing default roots are skipped silently. A
+  toolchains, Claude, Codex and OpenCode caches, `~/Library/Logs`, old VS Code,
+  VS Code Insiders, Cursor and Windsurf extension versions, and `~/.cache`. Missing default roots are skipped silently. A
   default root macOS will not let it read is reported but does not block cleaning
   other findings; OrbStack data may need Full Disk Access.
 - `--root PATH` is repeatable and **exclusive**: when present, only those roots
@@ -276,7 +276,10 @@ not accepted.
   Issues elsewhere in the scanned roots (an unreadable folder in another cache)
   and the depth limit do not block it.
 - At the `yes` prompt, Ctrl-C exits immediately; nothing has moved yet.
-- `--archive` and `--restore` remain disabled.
+- A build folder in a project where another program's working directory is (or
+  when that cannot be checked) blocks the clean. This is stricter than the app,
+  which lets you confirm a project that was already active. The check is
+  best-effort; this tool and the shell that started it are not counted.
 
 </details>
 
@@ -346,9 +349,6 @@ informational only: nothing can be archived or restored. Like `--scan`, it
 exits `1` and prints unreadable roots to stderr. Its JSON output is an object
 with `candidates` and `issues` arrays.
 
-`--archive` and `--restore` are disabled. Running them prints an explanation and
-exits `64`. They cannot touch files.
-
 </details>
 
 <details>
@@ -404,8 +404,8 @@ tests, builds the installer and attaches it to a new release. `v0.0.x` tags are
 published as pre-releases, which the download link and update check skip:
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag vX.Y.Z
+git push origin vX.Y.Z
 ```
 
 To build the installer locally, run `./scripts/package-dmg.sh`. It is written

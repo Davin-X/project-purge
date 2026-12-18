@@ -24,7 +24,8 @@ enum Tool: String, Identifiable {
 extension AppModel {
     func open(_ target: Tool) {
         if target == .history || target == .trends {
-            do { journal = try Journal.load() } catch { showError(error); return }
+            // Open the window even when unreadable: the Clear button is in it.
+            do { journal = try Journal.load() } catch { journal = Journal(); showError(error) }
         }
         tool = target
         guard target == .shelf, !loadingShelf else { return }
@@ -203,7 +204,7 @@ struct ToolView: View {
                         alert.addButton(withTitle: "Cancel")
                         alert.addButton(withTitle: "Clear")
                         if alert.runModal() == .alertSecondButtonReturn {
-                            do { model.journal = try Journal.update { $0 = Journal() } }
+                            do { model.journal = try Journal.clear() }
                             catch { model.showError(error) }
                         }
                     }
@@ -224,7 +225,7 @@ struct Trends: View {
         if let latest = journal.scans.first {
             Text("Detected on \(latest.date.formatted()) · \(AppModel.size(latest.total))").bold()
             if latest.partial {
-                Text("Some folders could not be scanned. Comparisons are paused until a complete scan finishes.")
+                Text("Some folders could not be scanned. Only scans missing the same folders are compared.")
                     .foregroundStyle(.orange)
             } else { Text("Estimates include review-only data.").font(.callout) }
             ForEach([0, 7, 30], id: \.self) { days in
@@ -242,7 +243,7 @@ struct Trends: View {
                         LabeledContent(path, value: delta(latest.sizes[path]!, prior.sizes[path, default: 0]))
                     }
                 }
-            } else if !latest.partial { Text("Complete another scan of the same folders to compare usage.") }
+            } else { Text("Complete another scan of the same folders to compare usage.") }
         } else { Text("Finish a scan to see storage trends.") }
     }
 }

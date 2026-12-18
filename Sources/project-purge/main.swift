@@ -15,18 +15,6 @@ func usage() -> Never {
       project-purge --version-shelf [--json]
 
     --clean moves selected build folders, caches and old extensions to the Trash.
-    --archive and --restore are disabled and will not touch files.
-
-    """, stderr)
-    exit(64)
-}
-
-// Batch 3 still forbids archiving and restoring. --clean is guarded below.
-let disabledCommands: Set<String> = ["--archive", "--restore"]
-if let disabled = arguments.first(where: { disabledCommands.contains($0) }) {
-    fputs("""
-    \(disabled) is disabled: Project Purge only moves selected findings to the Trash.
-    It does not archive or restore files.
 
     """, stderr)
     exit(64)
@@ -211,23 +199,26 @@ if command == "--plan" || command == "--clean" {
         ? CleanupEngine.executionIssues(for: plan)
         : plan.issues
 
-    if !blocking.isEmpty {
-        if json && command == "--clean" {
-            printJSON(CleanupEngine.blocked(plan: plan, issues: blocking))
-        } else {
-            let refused = CleanupPlan(
-                schemaVersion: plan.schemaVersion, items: plan.items,
-                issues: blocking, cancelled: plan.cancelled
-            )
-            if json {
-                printJSON(refused)
+    func refuse(_ blocking: [ScanIssue]) {
+        if !blocking.isEmpty {
+            if json && command == "--clean" {
+                printJSON(CleanupEngine.blocked(plan: plan, issues: blocking))
             } else {
-                print(planText(refused))
+                let refused = CleanupPlan(
+                    schemaVersion: plan.schemaVersion, items: plan.items,
+                    issues: blocking, cancelled: plan.cancelled
+                )
+                if json {
+                    printJSON(refused)
+                } else {
+                    print(planText(refused))
+                }
             }
+            reportIssues(blocking)
+            exit(plan.cancelled ? 130 : 1)
         }
-        reportIssues(blocking)
-        exit(plan.cancelled ? 130 : 1)
     }
+    refuse(blocking)
 
     if command == "--plan" {
         if json { printJSON(plan) } else { print(planText(plan)) }
@@ -250,6 +241,17 @@ if command == "--plan" || command == "--clean" {
     } else if !json {
         print(planText(plan))
     }
+
+    // Checked after the prompt: a project can become busy while it waits.
+    // This tool and the shell that started it do not count as using the project.
+    let items = plan.items.map(\.item)
+    let activity = Activity.assess(items, blocked: [:], cancelled: cancellation,
+                                   ignoring: [getpid(), getppid()])
+    refuse(activity.changes(in: items, acknowledged: [], unknown: false).map {
+        ScanIssue(path: $0.path, message: activity.unknown
+            ? "Activity could not be checked."
+            : "A program is working in this project. Close it and try again.")
+    })
 
     let result = CleanupEngine.execute(plan: plan, configuration: configuration)
     if json {

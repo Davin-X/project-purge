@@ -60,6 +60,8 @@ struct Snapshot: Codable {
     let roots: [String]
     let sizes: [String: UInt64]
     let partial: Bool
+    /// Folders that could not be read. Scans missing the same ones are still comparable.
+    var missed: [String]? = nil
     var total: UInt64 { sizes.values.reduce(0, +) }
 }
 
@@ -72,12 +74,7 @@ struct Journal: Codable {
     static func load(at url: URL = file) throws -> Journal {
         let data: Data
         do { data = try Data(contentsOf: url) }
-        catch CocoaError.fileReadNoSuchFile {
-            guard url == file, let legacy = UserDefaults.standard.data(forKey: "localJournal") else {
-                return Journal()
-            }
-            data = legacy
-        }
+        catch CocoaError.fileReadNoSuchFile { return Journal() }
         return try PropertyListDecoder().decode(Self.self, from: data)
     }
 
@@ -86,8 +83,15 @@ struct Journal: Codable {
             var latest = try load(at: url)
             try edit(&latest)
             try PropertyListEncoder().encode(latest).write(to: url, options: .atomic)
-            if url == file { UserDefaults.standard.removeObject(forKey: "localJournal") }
             return latest
+        }
+    }
+
+    /// Writes an empty history without reading the old one, so a damaged file can be cleared.
+    static func clear(at url: URL = file) throws -> Journal {
+        try LocalStore.locked(url) {
+            try PropertyListEncoder().encode(Journal()).write(to: url, options: .atomic)
+            return Journal()
         }
     }
 
@@ -100,7 +104,9 @@ struct Journal: Codable {
             item.project?.root ?? (item.category == .buildFolder ? (item.path as NSString).deletingLastPathComponent : item.path)
         }
         let sizes = groups.mapValues { $0.reduce(UInt64(0)) { $0 + $1.estimatedAllocatedBytes } }
-        let snapshot = Snapshot(date: Date(), roots: roots.sorted(), sizes: sizes, partial: !issues.isEmpty)
+        let snapshot = Snapshot(date: Date(), roots: roots.sorted(), sizes: sizes, partial: !issues.isEmpty,
+                                // nil, not [], so complete scans from 0.3.0 still compare
+                                missed: issues.isEmpty ? nil : Set(issues.map(\.path)).sorted())
         // Keep the previous scan plus a daily sample for the last month.
         var days = Set<Date>()
         scans = [snapshot] + scans.prefix(1) + scans.dropFirst().filter {
@@ -109,9 +115,9 @@ struct Journal: Codable {
     }
 
     func baseline(days: Int) -> Snapshot? {
-        guard let current = scans.first, !current.partial else { return nil }
+        guard let current = scans.first, !current.partial || current.missed != nil else { return nil }
         return scans.dropFirst().first {
-            !$0.partial && $0.roots == current.roots && current.date.timeIntervalSince($0.date) >= Double(days) * 86400
+            $0.partial == current.partial && $0.missed == current.missed && $0.roots == current.roots && current.date.timeIntervalSince($0.date) >= Double(days) * 86400
         }
     }
 }

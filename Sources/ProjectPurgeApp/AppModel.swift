@@ -328,7 +328,7 @@ final class AppModel: ObservableObject {
         return formatter.string(fromByteCount: Int64(bytes))
     }
 
-    @Published var isCleaning = false
+    @Published var isCleaning = false { didSet { QuitGuard.cleaningChanged(isCleaning) } }
     @Published var detailID: FindingIdentity?
     @Published var showingIssues = false
     /// Findings on the same disk as the home folder, the one the ring shows.
@@ -372,7 +372,6 @@ final class AppModel: ObservableObject {
                 uniquingKeysWith: { first, _ in first }))
             await MainActor.run {
                 guard let self else { return }
-                self.isCleaning = false
                 self.cleanupReport = report
                 do {
                     self.journal = try Journal.update { $0.append(event) }
@@ -382,6 +381,8 @@ final class AppModel: ObservableObject {
                     self.historyProblem = "Could not save cleanup history. Use Finder to put items back."
                 }
                 self.tool = .results
+                if self.historyProblem != nil { QuitGuard.cancelQuit() }  // keep the warning on screen
+                self.isCleaning = false  // after the history is saved, so a waiting quit loses nothing
                 self.scan()
             }
         }
