@@ -336,6 +336,9 @@ final class AppModel: ObservableObject {
     @Published var confirmingTrash = false
     /// Presented in the scrollable results sheet.
     @Published var cleanupReport: String?
+    /// Size moved by the last cleanup, for the share card. Zero offers no card.
+    @Published var sharedBytes: UInt64 = 0
+    @Published var cardCopied = false
 
     /// Same path as `project-purge --clean`: rescan, re-check every selection, then move.
     func moveSelectedToTrash() {
@@ -367,12 +370,15 @@ final class AppModel: ObservableObject {
                 ? CleanupEngine.execute(plan: plan, configuration: configuration)
                 : CleanupEngine.blocked(plan: plan, issues: blocking)
             let event = CleanupEvent(result: result, plan: plan)
-            let report = AppModel.report(result, bytes: Dictionary(
-                plan.items.map { ($0.item.path, $0.inventory.estimatedAllocatedBytes) },
-                uniquingKeysWith: { first, _ in first }))
+            let bytes = Dictionary(plan.items.map { ($0.item.path, $0.inventory.estimatedAllocatedBytes) },
+                                   uniquingKeysWith: { first, _ in first })
+            let report = AppModel.report(result, bytes: bytes)
+            let moved = AppModel.movedBytes(result, bytes: bytes)
             await MainActor.run {
                 guard let self else { return }
                 self.cleanupReport = report
+                self.sharedBytes = moved
+                self.cardCopied = false
                 do {
                     self.journal = try Journal.update { $0.append(event) }
                     self.historyProblem = nil
@@ -386,6 +392,12 @@ final class AppModel: ObservableObject {
                 self.scan()
             }
         }
+    }
+
+    /// Planned size of the items that really moved.
+    nonisolated static func movedBytes(_ result: CleanupResult, bytes: [String: UInt64]) -> UInt64 {
+        guard result.issues.isEmpty else { return 0 }
+        return result.results.filter { $0.outcome == .moved }.reduce(0) { $0 + (bytes[$1.path] ?? 0) }
     }
 
     /// `bytes` is the planned size of each selected path.
@@ -403,7 +415,7 @@ final class AppModel: ObservableObject {
             if moved.isEmpty {
                 lines.append("Nothing was moved.")
             } else {
-                let total = moved.reduce(0) { $0 + (bytes[$1.path] ?? 0) }
+                let total = movedBytes(result, bytes: bytes)
                 lines.append("Moved \(moved.count == 1 ? "1 item" : "\(moved.count) items") (about \(size(total))) to the Trash. "
                              + "Empty the Trash to get the space back.")
             }
