@@ -381,6 +381,7 @@ final class AppModel: ObservableObject {
                     self.historyProblem = "Could not save cleanup history. Use Finder to put items back."
                 }
                 self.tool = .results
+                if self.historyProblem != nil { QuitGuard.cancelQuit() }  // keep the warning on screen
                 self.isCleaning = false  // after the history is saved, so a waiting quit loses nothing
                 self.scan()
             }

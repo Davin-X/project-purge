@@ -5,6 +5,8 @@ final class QuitGuard: NSObject, NSApplicationDelegate {
     @MainActor private static var cleaning = false
     @MainActor private static var quitRequested = false
 
+    @MainActor static func cancelQuit() { quitRequested = false }
+
     @MainActor static func cleaningChanged(_ value: Bool) {
         cleaning = value
         if !value && quitRequested { NSApp.terminate(nil) }

@@ -195,38 +195,30 @@ if command == "--plan" || command == "--clean" {
         fputs("\r\u{1B}[K", stderr)
     }
 
-    var blocking = command == "--clean"
+    let blocking = command == "--clean"
         ? CleanupEngine.executionIssues(for: plan)
         : plan.issues
-    if command == "--clean" {
-        // This tool and the shell that started it do not count as using the project.
-        let items = plan.items.map(\.item)
-        let activity = Activity.assess(items, blocked: [:], cancelled: cancellation,
-                                       ignoring: [getpid(), getppid()])
-        blocking += activity.changes(in: items, acknowledged: [], unknown: false).map {
-            ScanIssue(path: $0.path, message: activity.unknown
-                ? "Activity could not be checked."
-                : "A program is working in this project. Close it and try again.")
-        }
-    }
 
-    if !blocking.isEmpty {
-        if json && command == "--clean" {
-            printJSON(CleanupEngine.blocked(plan: plan, issues: blocking))
-        } else {
-            let refused = CleanupPlan(
-                schemaVersion: plan.schemaVersion, items: plan.items,
-                issues: blocking, cancelled: plan.cancelled
-            )
-            if json {
-                printJSON(refused)
+    func refuse(_ blocking: [ScanIssue]) {
+        if !blocking.isEmpty {
+            if json && command == "--clean" {
+                printJSON(CleanupEngine.blocked(plan: plan, issues: blocking))
             } else {
-                print(planText(refused))
+                let refused = CleanupPlan(
+                    schemaVersion: plan.schemaVersion, items: plan.items,
+                    issues: blocking, cancelled: plan.cancelled
+                )
+                if json {
+                    printJSON(refused)
+                } else {
+                    print(planText(refused))
+                }
             }
+            reportIssues(blocking)
+            exit(plan.cancelled ? 130 : 1)
         }
-        reportIssues(blocking)
-        exit(plan.cancelled ? 130 : 1)
     }
+    refuse(blocking)
 
     if command == "--plan" {
         if json { printJSON(plan) } else { print(planText(plan)) }
@@ -249,6 +241,17 @@ if command == "--plan" || command == "--clean" {
     } else if !json {
         print(planText(plan))
     }
+
+    // Checked after the prompt: a project can become busy while it waits.
+    // This tool and the shell that started it do not count as using the project.
+    let items = plan.items.map(\.item)
+    let activity = Activity.assess(items, blocked: [:], cancelled: cancellation,
+                                   ignoring: [getpid(), getppid()])
+    refuse(activity.changes(in: items, acknowledged: [], unknown: false).map {
+        ScanIssue(path: $0.path, message: activity.unknown
+            ? "Activity could not be checked."
+            : "A program is working in this project. Close it and try again.")
+    })
 
     let result = CleanupEngine.execute(plan: plan, configuration: configuration)
     if json {
