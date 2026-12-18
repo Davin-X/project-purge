@@ -103,7 +103,7 @@ one there, and opens the app.
 
 ## 💻 The app
 
-Upgrading from 0.2.0? Choose **Project Purge → Check for Updates…** to find the new installer.
+Upgrading? Choose **Project Purge → Check for Updates…** to find the new installer.
 
 1. **Scan.** Default developer folders are scanned. Add your own with
    **File › Add Project Folder…** or in Settings.
@@ -143,6 +143,8 @@ estimates.
   the same item remains accessible in Trash and its original parent still
   exists. It refuses to overwrite a new file or folder. Finder’s Put Back is
   another option if macOS denies access to Trash.
+- After a cleanup, **Copy Image** copies a share card with the size you moved
+  to the Trash. It contains no file, folder or project names.
 - **Storage Trends** compares full scans of the same project folders, including
   estimates from approximately a week and a month ago when available. Scans
   with skipped folders cannot serve as baselines. **Clear Local History**

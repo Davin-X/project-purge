@@ -1,6 +1,6 @@
 # Project Purge privacy
 
-This describes Project Purge 0.3.0. The app and command-line tool inspect files
+This describes Project Purge 0.4.0. The app and command-line tool inspect files
 on your Mac. They do not send scan results, filenames, project paths, process
 information or cleanup history to a server.
 
@@ -30,10 +30,13 @@ inside a project stays there until you remove it.
 Scan summaries and paths can reveal project names. Redact them before sharing
 screenshots, CLI output or diagnostics. Full Disk Access is optional.
 
+**Copy Image** after a cleanup puts a picture on your clipboard. It shows only
+the size moved to the Trash and the app name. The app does not send it anywhere.
+
 ## Network requests
 
 Choosing **Check for Updates…** requests the latest public release metadata
-from GitHub. **Automatically check for updates** is on by default in 0.3.0.
+from GitHub. **Automatically check for updates** is on by default.
 The app makes the same request once every 24 hours while running unless
 you turn it off in Settings → Updates. GitHub
 receives normal connection data such as your IP address. The app compares
