@@ -171,8 +171,15 @@ and removal details.
 
 ## 📟 Command line
 
-The installer contains only the app. Build the command-line tool from a clone of
-this repository:
+From version 0.4.0 the app contains the command-line tool. Put it on your PATH:
+
+```sh
+sudo mkdir -p /usr/local/bin
+sudo ln -sf "/Applications/Project Purge.app/Contents/MacOS/project-purge" /usr/local/bin/
+```
+
+If macOS blocks it, run the `xattr` command from [Install](#-install). To build it
+from a clone of this repository instead:
 
 ```sh
 swift build -c release
