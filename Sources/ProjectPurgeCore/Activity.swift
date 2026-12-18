@@ -1,11 +1,10 @@
 import Foundation
-import ProjectPurgeCore
 
-struct Activity {
-    var active = Set<FindingIdentity>()
-    var unknown = false
+public struct Activity {
+    public var active = Set<FindingIdentity>()
+    public var unknown = false
 
-    func changes(in items: [PurgeItem], acknowledged: Set<FindingIdentity>, unknown wasUnknown: Bool) -> [ScanIssue] {
+    public func changes(in items: [PurgeItem], acknowledged: Set<FindingIdentity>, unknown wasUnknown: Bool) -> [ScanIssue] {
         items.compactMap { item in
             guard item.category == .buildFolder else { return nil }
             if unknown && !wasUnknown {
@@ -17,14 +16,15 @@ struct Activity {
             return nil
         }
     }
-    var recommended = Set<FindingIdentity>()
+    public var recommended = Set<FindingIdentity>()
 
-    static func assess(_ items: [PurgeItem], blocked: [FindingIdentity: String], cancelled: CancellationFlag) -> Self {
+    public static func assess(_ items: [PurgeItem], blocked: [FindingIdentity: String], cancelled: CancellationFlag,
+                              ignoring: Set<Int32> = []) -> Self {
         guard !cancelled.isCancelled else { return Self() }
-        return assess(items, blocked: blocked, cancelled: cancelled, paths: workingDirectories())
+        return assess(items, blocked: blocked, cancelled: cancelled, paths: workingDirectories(ignoring: ignoring))
     }
 
-    static func assess(_ items: [PurgeItem], blocked: [FindingIdentity: String],
+    public static func assess(_ items: [PurgeItem], blocked: [FindingIdentity: String],
                        cancelled: CancellationFlag, paths: [String]?) -> Self {
         var result = Self(unknown: paths == nil)
         for item in items where blocked[item.id] == nil {
@@ -46,51 +46,29 @@ struct Activity {
     }
 
     // Best effort. Read only working directories, never arguments or environment variables.
-    private static func workingDirectories() -> [String]? {
+    private static func workingDirectories(ignoring: Set<Int32>) -> [String]? {
         let process = Process()
         let output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
         process.arguments = ["-nP", "-b", "-d", "cwd", "-Fn"]
+        process.currentDirectoryURL = URL(fileURLWithPath: "/")
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch { return nil }
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else { return nil }
-        let paths = String(decoding: data, as: UTF8.self).split(separator: "\n")
-            .filter { $0.hasPrefix("n/") }.map { String($0.dropFirst()) }
+        let paths = Self.directories(in: String(decoding: data, as: UTF8.self), ignoring: ignoring)
         return paths.isEmpty ? nil : paths
     }
-}
 
-extension PurgeItem {
-    var rowTitle: String {
-        switch category {
-        case .oldExtension:
-            let suffixes = ["-darwin-arm64", "-darwin-x64", "-universal"]
-            let short = suffixes.first(where: name.hasSuffix).map { String(name.dropLast($0.count)) } ?? name
-            if let range = short.range(of: #"-[0-9]+\.[0-9]+\.[0-9]+"#, options: [.regularExpression, .backwards]) {
-                return String(short[..<range.lowerBound]) + "  " + short[range.lowerBound...].dropFirst()
-            }
-            return short
-        case .packageCache, .appCache, .xcodeCache, .containerData, .deviceSupport, .simulatorData:
-            return evidence.isEmpty ? name : evidence
-        default: return name
-        }
-    }
-
-    var recoveryHint: String {
-        switch name {
-        case "node_modules": "Reinstall dependencies with the project’s package manager."
-        case "Pods": "Run pod install in the project to reinstall dependencies."
-        case "venv", ".venv": "Recreate the environment and reinstall its packages. Local changes may be lost."
-        default:
-            switch category {
-            case .buildFolder: "Check for local work before moving. Generated output usually returns on the next build."
-            case .packageCache, .appCache: "Tools may need to download cached files again."
-            case .xcodeCache: "Xcode rebuilds derived data on the next build."
-            default: "Inspect the contents in Finder before making changes."
-            }
+    /// Parses `lsof -Fn`: a `p<pid>` line, then that process's `n<path>` lines.
+    static func directories(in output: String, ignoring: Set<Int32>) -> [String] {
+        var skip = false
+        return output.split(separator: "\n").compactMap { line in
+            if line.hasPrefix("p") { skip = Int32(line.dropFirst()).map(ignoring.contains) ?? false }
+            // lsof says /private/tmp where findings say /tmp; compare one form.
+            return !skip && line.hasPrefix("n/") ? (String(line.dropFirst()) as NSString).resolvingSymlinksInPath : nil
         }
     }
 }

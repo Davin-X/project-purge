@@ -15,18 +15,6 @@ func usage() -> Never {
       project-purge --version-shelf [--json]
 
     --clean moves selected build folders, caches and old extensions to the Trash.
-    --archive and --restore are disabled and will not touch files.
-
-    """, stderr)
-    exit(64)
-}
-
-// Batch 3 still forbids archiving and restoring. --clean is guarded below.
-let disabledCommands: Set<String> = ["--archive", "--restore"]
-if let disabled = arguments.first(where: { disabledCommands.contains($0) }) {
-    fputs("""
-    \(disabled) is disabled: Project Purge only moves selected findings to the Trash.
-    It does not archive or restore files.
 
     """, stderr)
     exit(64)
@@ -207,9 +195,20 @@ if command == "--plan" || command == "--clean" {
         fputs("\r\u{1B}[K", stderr)
     }
 
-    let blocking = command == "--clean"
+    var blocking = command == "--clean"
         ? CleanupEngine.executionIssues(for: plan)
         : plan.issues
+    if command == "--clean" {
+        // This tool and the shell that started it do not count as using the project.
+        let items = plan.items.map(\.item)
+        let activity = Activity.assess(items, blocked: [:], cancelled: cancellation,
+                                       ignoring: [getpid(), getppid()])
+        blocking += activity.changes(in: items, acknowledged: [], unknown: false).map {
+            ScanIssue(path: $0.path, message: activity.unknown
+                ? "Activity could not be checked."
+                : "A program is working in this project. Close it and try again.")
+        }
+    }
 
     if !blocking.isEmpty {
         if json && command == "--clean" {

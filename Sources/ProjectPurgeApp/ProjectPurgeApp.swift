@@ -6,6 +6,7 @@ import ProjectPurgeCore
 struct ProjectPurgeApp: App {
     @StateObject private var model = AppModel()
     @AppStorage("menuBar") private var menuBar = false
+    @NSApplicationDelegateAdaptor private var quitGuard: QuitGuard
 
     init() {
         // Unbundled SwiftPM executables start without a Dock icon or focus; make it a normal app.

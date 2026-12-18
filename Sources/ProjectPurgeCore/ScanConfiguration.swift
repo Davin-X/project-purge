@@ -65,7 +65,7 @@ public struct ScanConfiguration: Sendable {
     public static func defaultRoots(
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> [URL] {
-        [
+        ([
             "Library/Developer/Xcode/DerivedData",
             "Library/Developer/Xcode/Archives",
             "Library/Developer/Xcode/iOS DeviceSupport",
@@ -109,8 +109,6 @@ public struct ScanConfiguration: Sendable {
             "Library/Caches/com.openai.codex",
             "Library/Caches/Codex",
             "Library/Logs",
-            ".vscode/extensions",
-            ".cursor/extensions",
-        ].map { home.appendingPathComponent($0, isDirectory: true) }
+        ] + ProjectPurgeScanner.editorFolders.map { "\($0)/extensions" }).map { home.appendingPathComponent($0, isDirectory: true) }
     }
 }

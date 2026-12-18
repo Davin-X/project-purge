@@ -13,6 +13,11 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Check release notes match the tag
+        run: |
+          case "$GITHUB_REF_NAME" in v0.0.*) exit 0 ;; esac
+          grep -qxF "## What's new in ${GITHUB_REF_NAME#v}" .github/release-notes.md ||
+            { echo "release-notes.md is not for ${GITHUB_REF_NAME#v}"; exit 1; }
       - name: Run tests
         run: swift test
       - name: Build installer
