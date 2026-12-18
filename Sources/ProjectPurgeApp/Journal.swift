@@ -105,7 +105,8 @@ struct Journal: Codable {
         }
         let sizes = groups.mapValues { $0.reduce(UInt64(0)) { $0 + $1.estimatedAllocatedBytes } }
         let snapshot = Snapshot(date: Date(), roots: roots.sorted(), sizes: sizes, partial: !issues.isEmpty,
-                                missed: Set(issues.map(\.path)).sorted())
+                                // nil, not [], so complete scans from 0.3.0 still compare
+                                missed: issues.isEmpty ? nil : Set(issues.map(\.path)).sorted())
         // Keep the previous scan plus a daily sample for the last month.
         var days = Set<Date>()
         scans = [snapshot] + scans.prefix(1) + scans.dropFirst().filter {

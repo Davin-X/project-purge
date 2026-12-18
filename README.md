@@ -277,7 +277,8 @@ not accepted.
   and the depth limit do not block it.
 - At the `yes` prompt, Ctrl-C exits immediately; nothing has moved yet.
 - A build folder in a project where another program's working directory is (or
-  when that cannot be checked) blocks the clean, as in the app. The check is
+  when that cannot be checked) blocks the clean. This is stricter than the app,
+  which lets you confirm a project that was already active. The check is
   best-effort; this tool and the shell that started it are not counted.
 
 </details>

@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import ProjectPurgeCore
+@testable import ProjectPurgeCore
 @testable import ProjectPurgeApp
 
 final class JournalTests: XCTestCase {

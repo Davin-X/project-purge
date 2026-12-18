@@ -30,8 +30,10 @@ final class AuditFixTests: XCTestCase {
 
     func testScansMissingTheSameFoldersCompare() {
         func scan(_ missed: [String]) -> Snapshot {
-            Snapshot(date: Date(), roots: ["/a"], sizes: [:], partial: !missed.isEmpty, missed: missed)
+            Snapshot(date: Date(), roots: ["/a"], sizes: [:], partial: !missed.isEmpty,
+                     missed: missed.isEmpty ? nil : missed)
         }
+        XCTAssertNotNil(Journal(scans: [scan([]), scan([])]).baseline(days: 0))
         XCTAssertNotNil(Journal(scans: [scan(["/x"]), scan(["/x"])]).baseline(days: 0))
         XCTAssertNil(Journal(scans: [scan(["/x"]), scan(["/y"])]).baseline(days: 0))
     }
