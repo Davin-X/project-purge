@@ -20,3 +20,6 @@ jobs:
         run: swift build
       - name: Run tests
         run: swift test
+      # The release is the only other place this script runs.
+      - name: Build the app
+        run: UNIVERSAL=1 ./scripts/build-app.sh

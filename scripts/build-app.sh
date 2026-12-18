@@ -53,5 +53,5 @@ else
 fi
 codesign --verify --deep --strict "$APP"
 # Fails the release if the bundled tool cannot start; --help exits 64 (usage).
-"$CLI" --help >/dev/null 2>&1 || [ $? -eq 64 ]
+"$CLI" --help >/dev/null || [ $? -eq 64 ]
 echo "Built $APP"
