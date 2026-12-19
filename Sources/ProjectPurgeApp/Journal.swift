@@ -37,7 +37,12 @@ struct TrashRecord: Codable, Identifiable, Sendable {
               FindingIdentity.make(for: source) == trash else { throw CocoaError(.fileReadNoSuchFile) }
         // Trash is on the same volume. Refuse collisions atomically, including dangling links.
         guard renamex_np(source.path, original, UInt32(RENAME_EXCL)) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+            guard code == .EEXIST else { throw POSIXError(code) }
+            throw CocoaError(.fileWriteFileExists, userInfo: [
+                NSLocalizedDescriptionKey: "Couldn’t restore because something is already at \((original as NSString).abbreviatingWithTildeInPath).",
+                NSLocalizedRecoverySuggestionErrorKey: "Move or rename it, then choose Restore again. Your item is still in the Trash."
+            ])
         }
     }
 }

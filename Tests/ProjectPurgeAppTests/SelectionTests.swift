@@ -37,6 +37,19 @@ final class SelectionTests: XCTestCase {
         }
     }
 
+    func testTotalsAreMarkedOnlyWhenSomethingWasSkipped() {
+        let model = AppModel(autoScan: false)
+        XCTAssertFalse(model.totalsMayBeLow)
+        model.issues = [ScanIssue(path: "/p", message: "Could not read directory: x")]
+        XCTAssertTrue(model.totalsMayBeLow)
+        model.issues = []
+        model.limitsHit = ["Maximum entries 1 reached."]
+        XCTAssertTrue(model.totalsMayBeLow)
+        model.limitsHit = []
+        model.wasCancelled = true
+        XCTAssertTrue(model.totalsMayBeLow)
+    }
+
     func testSelectAllTakesOnlyShownMovableItems() {
         func item(_ path: String, _ category: PurgeCategory) -> PurgeItem {
             PurgeItem(identity: FindingIdentity(canonicalPath: path), name: path, path: path,
@@ -151,7 +164,9 @@ extension SelectionTests {
             outcome: .moved, message: "", trashedPath: trash.path), bytes: 100)
         XCTAssertTrue(record.available)
         try Data("keep".utf8).write(to: destination)
-        XCTAssertThrowsError(try record.restore(home: home))
+        XCTAssertThrowsError(try record.restore(home: home)) {
+            XCTAssertTrue($0.localizedDescription.contains("already at"), $0.localizedDescription)
+        }
         XCTAssertEqual(try Data(contentsOf: destination), Data("keep".utf8))
         try fm.removeItem(at: destination)
         try record.restore(home: home)
