@@ -8,6 +8,8 @@
 
 A macOS app and command-line tool for build folders, package caches and Xcode data.
 
+Listed on [Awesome Mac](https://github.com/jaywcjlove/awesome-mac#developer-utilities).
+
 [![CI](https://github.com/Davin-X/project-purge/actions/workflows/ci.yml/badge.svg)](https://github.com/Davin-X/project-purge/actions/workflows/ci.yml)
 ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-111111?logo=apple)
 ![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)
