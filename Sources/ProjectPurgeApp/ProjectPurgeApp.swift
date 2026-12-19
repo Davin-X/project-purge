@@ -488,7 +488,7 @@ struct HeaderView: View {
         } else if model.isFiltered {
             countPart = "\(visible.count) of \(model.items.count) items shown"
         } else if model.items.isEmpty {
-            if model.wasCancelled || !model.issues.isEmpty || !model.limitsHit.isEmpty { countPart = "Scan incomplete" }
+            if model.totalsMayBeLow { countPart = "Scan incomplete" }
             else { countPart = "No developer artifacts found" }
         } else {
             countPart = model.items.count == 1 ? "1 item" : "\(model.items.count) items"
@@ -502,6 +502,7 @@ struct HeaderView: View {
     var body: some View {
         let visible = model.visibleItems
         let movable = visible.filter { model.moveableIDs.contains($0.id) }.reduce(0) { $0 + $1.estimatedAllocatedBytes }
+        let partial = model.totalsMayBeLow ? " (partial)" : ""
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Text(model.category?.displayTitle ?? "Storage overview")
@@ -546,16 +547,16 @@ struct HeaderView: View {
             }
             HStack(alignment: .bottom, spacing: 24) {
                 if !visible.isEmpty {
-                    metric(AppModel.size(movable), label: "Reclaimable (est.)", accent: true)
+                    metric(AppModel.size(movable), label: "Reclaimable (est.)\(partial)", accent: true)
                         .help("Estimated size of the findings that can be moved to the Trash")
                 }
                 if !visible.isEmpty {
                     let total = visible.reduce(UInt64(0)) { $0 + $1.estimatedAllocatedBytes }
                     if total > movable && movable > 0 {
-                        metric(AppModel.size(total - movable), label: "Review only", accent: false)
+                        metric(AppModel.size(total - movable), label: "Review only\(partial)", accent: false)
                     }
                     if total > movable {
-                        metric(AppModel.size(total), label: "Total detected", accent: false)
+                        metric(AppModel.size(total), label: "Total detected\(partial)", accent: false)
                     }
                 }
                 Spacer(minLength: 0)
@@ -1094,7 +1095,7 @@ private struct EmptyStateView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        let incomplete = !filtered && (model.wasCancelled || !model.issues.isEmpty || !model.limitsHit.isEmpty)
+        let incomplete = !filtered && model.totalsMayBeLow
         VStack(spacing: 12) {
             Image(systemName: filtered ? "line.3.horizontal.decrease.circle"
                   : incomplete ? "exclamationmark.triangle" : "checkmark.circle")

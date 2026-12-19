@@ -73,6 +73,8 @@ final class AppModel: ObservableObject {
     @Published var issues: [ScanIssue] = []
     @Published var limitsHit: [String] = []
     @Published var wasCancelled = false
+    /// Something was skipped, so size totals may be low.
+    var totalsMayBeLow: Bool { wasCancelled || !limitsHit.isEmpty || !issues.isEmpty }
     @Published var search = "" { didSet { deselectHidden() } }
     /// Sidebar filter; nil shows all findings.
     @Published var category: PurgeCategory? { didSet { deselectHidden() } }
