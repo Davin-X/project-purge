@@ -470,7 +470,7 @@ final class AppModel: ObservableObject {
             // Folder names are untrusted input to a shell.
             guard !item.path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
             let quoted = "'" + item.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-            return "git -C \(quoted) status --short --ignored"
+            return "git -C \(quoted) -c core.fsmonitor=false status --short --ignored"
         }
         switch item.evidence {
         case "Simulator devices": return "xcrun simctl list devices"

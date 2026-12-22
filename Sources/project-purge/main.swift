@@ -152,7 +152,7 @@ if command == "--version-shelf" {
             print("No older app copies or versioned installers found.")
         } else {
             for candidate in result.candidates {
-                print("\(candidate.version.padding(toLength: 10, withPad: " ", startingAt: 0)) \(candidate.size.padding(toLength: 8, withPad: " ", startingAt: 0)) \(candidate.path)")
+                print("\(candidate.version.padding(toLength: max(10, candidate.version.count), withPad: " ", startingAt: 0)) \(candidate.size.padding(toLength: 8, withPad: " ", startingAt: 0)) \(candidate.path)")
                 print("  \(candidate.reason)")
             }
         }

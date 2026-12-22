@@ -250,11 +250,6 @@ public enum ProjectPurgeScanner {
         return (kept, skipped)
     }
 
-    public static func scan(customRoots: [URL]? = nil) -> PurgeScanSummary {
-        let roots = customRoots ?? ScanConfiguration.defaultRoots()
-        return scan(ScanConfiguration(roots: roots, rootsAreExplicit: customRoots != nil))
-    }
-
     public static func scan(_ configuration: ScanConfiguration) -> PurgeScanSummary {
         scan(configuration, cachedProviders: [:])
     }
@@ -292,6 +287,8 @@ public enum ProjectPurgeScanner {
         var directoriesVisited = 0
         var entriesVisited = 0
         var cancelled = false
+        // The entry limit is per root, so one huge cache cannot hide the roots after it.
+        var rootStart = 0
         var stoppedByLimit = false
         var depthLimitReported = false
         var lastProgress = Date.distantPast
@@ -344,7 +341,7 @@ public enum ProjectPurgeScanner {
             let identity = FindingIdentity.make(for: url)
             guard seenFindings.insert(identity.canonicalPath).inserted else { return }
             let measurement = MeasurementEngine.measure(
-                url, maxEntries: max(0, configuration.maxEntries - entriesVisited),
+                url, maxEntries: max(0, configuration.maxEntries - (entriesVisited - rootStart)),
                 seenHardLinks: &seenHardLinks, issues: &issues,
                 isCancelled: configuration.isCancelled
             )
@@ -383,7 +380,8 @@ public enum ProjectPurgeScanner {
 
         for root in requestedRoots.kept {
             if isCancelled() { cancelled = true; break }
-            if stoppedByLimit { break }
+            rootStart = entriesVisited
+            stoppedByLimit = false
             let rootURL = root.standardizedFileURL
             guard fm.fileExists(atPath: rootURL.path) else {
                 if configuration.rootsAreExplicit {
@@ -501,7 +499,7 @@ public enum ProjectPurgeScanner {
                     }
 
                     entriesVisited += 1
-                    if entriesVisited > configuration.maxEntries {
+                    if entriesVisited - rootStart > configuration.maxEntries {
                         limitsHit.append("Maximum entries \(configuration.maxEntries) reached.")
                         stoppedByLimit = true
                         break
@@ -524,7 +522,7 @@ public enum ProjectPurgeScanner {
                 reportProgress(entry.url.path)
             }
 
-            if cancelled || stoppedByLimit { break }
+            if cancelled { break }
         }
 
         if scannedRoots.isEmpty && issues.isEmpty {

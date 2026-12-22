@@ -128,7 +128,9 @@ public enum VersionShelf {
                     bundleIdentifier: record.identifier,
                     kind: .application,
                     sizeBytes: allocatedSize(of: record.url, issues: &issues),
-                    reason: "A newer copy (\(newest.version)) is present at \(newest.url.path)"
+                    reason: (compareVersions(record.version, newest.version) == .orderedSame
+                        ? "Another copy of the same version" : "A newer copy (\(newest.version))")
+                        + " is present at \(newest.url.path)"
                 ))
             }
         }
@@ -174,7 +176,9 @@ public enum VersionShelf {
                     bundleIdentifier: nil,
                     kind: .installer,
                     sizeBytes: item.3,
-                    reason: "A newer installer version (\(newest.2)) is in Downloads"
+                    reason: (compareVersions(item.2, newest.2) == .orderedSame
+                        ? "Another installer of the same version" : "A newer installer version (\(newest.2))")
+                        + " is in Downloads"
                 ))
             }
         }

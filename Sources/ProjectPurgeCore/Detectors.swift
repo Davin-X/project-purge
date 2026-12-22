@@ -52,6 +52,7 @@ enum ProjectMarkers {
         "build": general, "dist": general, "target": general,
         ".build": ["Package.swift"], ".gradle": gradle,
         ".venv": python, "venv": python,
+        "node_modules": ["package.json"], "Pods": ["Podfile"],
     ]
 
     static func outputBlock(_ path: String) -> String? {
