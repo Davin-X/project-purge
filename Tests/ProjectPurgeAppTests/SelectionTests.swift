@@ -107,7 +107,7 @@ final class SelectionTests: XCTestCase {
                                  path: "/p/it's; rm -rf ~", category: .agentWorktree,
                                  estimatedAllocatedBytes: 1, detail: "")
         XCTAssertEqual(AppModel.reviewCommand(worktree),
-                       "git -C '/p/it'\\''s; rm -rf ~' status --short --ignored")
+                       "git -C '/p/it'\\''s; rm -rf ~' -c core.fsmonitor=false status --short --ignored")
     }
 
     func testCustomAge() {

@@ -272,7 +272,8 @@ not accepted.
   inside. Other folders require their own project files, including `.build`
   (needs `Package.swift`), `.gradle` (needs a Gradle build file) and `.venv` or
   `venv` (needs `requirements.txt`, `pyproject.toml`, `setup.py` or `Pipfile`; packages you installed by hand will not come back from
-  those files). None of these count directly inside your home folder.
+  those files), `node_modules` (needs `package.json`) and `Pods` (needs `Podfile`).
+  None of these count directly inside your home folder.
 - Old editor extensions are only the versions VS Code (including Insiders),
   Cursor or Windsurf listed in their own `.obsolete` file. Installed extensions
   are never offered for moving, and the list is read again just before a move.
@@ -383,7 +384,7 @@ with `candidates` and `issues` arrays.
 - Symlinks are never followed, in traversal or measurement. A root that is
   itself a symlink is reported as an issue; pass its target with `--root`.
 - Traversal stops at `--max-depth` (default 12) and `--max-entries`
-  (default 5,000,000, counted across the whole scan). Hitting either is reported and exits `1`.
+  (default 50,000,000, counted separately for each root). Hitting either is reported and exits `1`.
 - Age means the newest modification date of a regular file in the folder that
   holds a build-folder finding, ignoring build folders and `.git`. Package
   caches, unreadable folders, and runs that hit a limit have no age; they are

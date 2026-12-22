@@ -354,15 +354,30 @@ final class CleanupTests: XCTestCase {
         }
     }
 
-    func testEntryLimitCoversTheWholeScan() throws {
+    /// A big cache must not use up the limit of the locations after it.
+    func testEntryLimitCountsPerLocation() throws {
         try withTemporaryDirectory { root in
             let caches = [".npm", "Library/Caches/Homebrew"].map { root.appendingPathComponent($0) }
             for cache in caches { try writeFile(cache.appendingPathComponent("a.bin")) }
+            for name in ["b.bin", "c.bin"] { try writeFile(caches[0].appendingPathComponent(name)) }
 
             let summary = ProjectPurgeScanner.scan(
                 ScanConfiguration(roots: caches, rootsAreExplicit: true, maxEntries: 2))
             XCTAssertFalse(summary.scan.limitsHit.isEmpty)
-            XCTAssertEqual(summary.items.count, 1)
+            XCTAssertTrue(summary.items.contains { $0.name == "Homebrew" && $0.containsProtection != true })
+        }
+    }
+
+    /// Unpacked projects can bring a `.git/config` that names a program to run.
+    func testSafetyChecksNeverRunRepositoryPrograms() throws {
+        try withTemporaryDirectory { root in
+            let ran = root.appendingPathComponent("ran")
+            try writeFile(root.appendingPathComponent("package.json"))
+            try writeFile(root.appendingPathComponent("node_modules/a"))
+            try git(["init", "-q"], in: root)
+            try git(["config", "core.fsmonitor", "touch '\(ran.path)'"], in: root)
+            _ = CleanupEngine.moveBlocks(ProjectPurgeScanner.scan(configuration(root)).items)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path))
         }
     }
 
@@ -515,6 +530,7 @@ final class CleanupTests: XCTestCase {
 
     func testCancellationStopsBeforeNextItem() throws {
         try withTemporaryDirectory { root in
+            try writeFile(root.appendingPathComponent("package.json"))
             try writeFile(root.appendingPathComponent("target/.rustc_info.json"))
             try writeFile(root.appendingPathComponent("node_modules/b.bin"))
 
@@ -838,6 +854,7 @@ extension CleanupTests {
 
     func testProtectionAtAncestorAndInsideFinding() throws {
         try withTemporaryDirectory { root in
+            try writeFile(root.appendingPathComponent("package.json"))
             let folder = root.appendingPathComponent("node_modules")
             try writeFile(folder.appendingPathComponent("lib/data"))
             let plan = CleanupEngine.makePlan(selections: [folder.path], configuration: configuration(root))
@@ -857,6 +874,7 @@ extension CleanupTests {
 
     func testSameSizeReplacementDoesNotMove() throws {
         try withTemporaryDirectory { root in
+            try writeFile(root.appendingPathComponent("package.json"))
             let folder = root.appendingPathComponent("node_modules")
             let file = folder.appendingPathComponent("data")
             try writeFile(file)
@@ -871,6 +889,7 @@ extension CleanupTests {
 
     func testCancelledSafetyChecksNeverEnableUncheckedRows() throws {
         try withTemporaryDirectory { root in
+            try writeFile(root.appendingPathComponent("package.json"))
             try writeFile(root.appendingPathComponent("dist/notes.md"))
             try writeFile(root.appendingPathComponent("node_modules/a"))
             let items = ProjectPurgeScanner.scan(configuration(root)).items

@@ -252,19 +252,6 @@ public enum CleanupEngine {
         return issues
     }
 
-    /// Whether this exact finding may be moved. Category alone is not enough:
-    /// a toolchain/config home can share a cache category.
-    public static func isMoveable(_ item: PurgeItem) -> Bool {
-        var git = GitTrackedFiles()
-        return moveBlock(item, git: &git) == nil
-    }
-
-    /// Batched `isMoveable` for a whole scan: one `git ls-files` per repository
-    /// instead of one per finding. Returns the identities that may move.
-    public static func moveableIDs(_ items: [PurgeItem]) -> Set<FindingIdentity> {
-        Set(items.map(\.id)).subtracting(moveBlocks(items).keys)
-    }
-
     /// Why each plan-only finding cannot be moved. Findings not listed can be.
     public static func moveBlocks(_ items: [PurgeItem],
                                   xcodeRunning: () -> Bool = isXcodeRunning,
@@ -489,7 +476,8 @@ public enum CleanupEngine {
             let process = Process()
             let output = Pipe()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-            process.arguments = ["-C", repository, "ls-files", "-z"]
+            // A repository's own config can name a program in `core.fsmonitor`.
+            process.arguments = ["-C", repository, "-c", "core.fsmonitor=false", "ls-files", "-z"]
             process.standardOutput = output
             process.standardError = FileHandle.nullDevice
             var environment = ProcessInfo.processInfo.environment
@@ -498,6 +486,7 @@ public enum CleanupEngine {
                         "GIT_NAMESPACE", "GIT_COMMON_DIR"] {
                 environment.removeValue(forKey: key)
             }
+            environment["GIT_NO_LAZY_FETCH"] = "1"
             process.environment = environment
             do { try process.run() } catch { return nil }
             let data = output.fileHandleForReading.readDataToEndOfFile()
