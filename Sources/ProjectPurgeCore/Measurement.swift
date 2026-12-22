@@ -153,12 +153,13 @@ public enum MeasurementEngine {
 
         // Worktrees, submodule pointers, malformed clones and failures stay protected.
         // Include ignored files and stashes, which can also contain local work.
-        func output(_ arguments: [String], in repository: URL = clone) -> Data? {
+        func output(_ arguments: [String]) -> Data? {
             let process = Process()
             let pipe = Pipe()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-            process.arguments = ["--no-optional-locks", "-C", repository.path, "-c", "core.fsmonitor=false",
-                                 "-c", "core.untrackedCache=false"] + arguments
+            // `--work-tree` overrides a `core.worktree` that points git at another folder.
+            process.arguments = ["--no-optional-locks", "-C", clone.path, "--work-tree", clone.path,
+                                 "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"] + arguments
             process.environment = ["PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1",
                                    "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0",
                                    "GIT_NO_LAZY_FETCH": "1"]
@@ -170,21 +171,18 @@ public enum MeasurementEngine {
             return process.terminationStatus == 0 ? data : nil
         }
         // `status` runs filter programs named in the config of the clone or any submodule.
-        func hasNoFilters(_ repository: URL) -> Bool {
-            guard let names = output(["config", "--list", "--name-only"], in: repository),
-                  !String(decoding: names, as: UTF8.self).split(separator: "\n")
-                      .contains(where: { $0.hasPrefix("filter.") }),
-                  let index = output(["ls-files", "-s", "-z"], in: repository) else { return false }
-            return index.split(separator: 0).allSatisfy { entry in
-                let line = String(decoding: entry, as: UTF8.self)
-                guard line.hasPrefix("160000"), let tab = line.firstIndex(of: "\t") else { return true }
-                let submodule = repository.appendingPathComponent(String(line[line.index(after: tab)...]))
-                return !FileManager.default.fileExists(atPath: submodule.appendingPathComponent(".git").path)
-                    || hasNoFilters(submodule)
-            }
-        }
-        return hasNoFilters(clone)
-            && output(["for-each-ref", "--count=1", "refs/stash"])?.isEmpty == true
+        // Populated submodules have config of their own, so they are never disposable.
+        guard let names = output(["config", "--list", "--name-only"]),
+              !String(decoding: names, as: UTF8.self).split(separator: "\n")
+                  .contains(where: { $0.hasPrefix("filter.") }),
+              let index = output(["ls-files", "-s", "-z"]),
+              !index.split(separator: 0).contains(where: { entry in
+                  let line = String(decoding: entry, as: UTF8.self)
+                  guard line.hasPrefix("160000"), let tab = line.firstIndex(of: "\t") else { return false }
+                  let path = String(line[line.index(after: tab)...])
+                  return FileManager.default.fileExists(atPath: clone.appendingPathComponent(path + "/.git").path)
+              }) else { return false }
+        return output(["for-each-ref", "--count=1", "refs/stash"])?.isEmpty == true
             && output(["rev-list", "--max-count=1", "HEAD", "--branches", "--tags", "--not", "--remotes"])?.isEmpty == true
             && output(["status", "--porcelain=v1", "--untracked-files=normal", "--ignored",
                        "--ignore-submodules=none"])?.isEmpty == true

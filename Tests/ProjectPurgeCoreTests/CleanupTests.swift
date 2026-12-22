@@ -381,6 +381,60 @@ final class CleanupTests: XCTestCase {
         }
     }
 
+    /// A clone's submodules and `core.worktree` must not lead git to other config.
+    func testCloneChecksStayInsideTheClone() throws {
+        for attack in ["redirect", "submodule", "symlink"] {
+            try withTemporaryDirectory { root in
+                let ran = root.appendingPathComponent("ran")
+                let source = root.appendingPathComponent("source")
+                let sub = source.appendingPathComponent("sub")
+                try writeFile(sub.appendingPathComponent("f"))
+                try Data("* filter=x\n".utf8).write(to: sub.appendingPathComponent(".gitattributes"))
+                for repository in [sub, source] {
+                    try git(["init", "-q"], in: repository)
+                    try git(["add", "-A"], in: repository)
+                    try git(["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                             "commit", "--no-gpg-sign", "-qm", "fixture"], in: repository)
+                }
+                try writeFile(root.appendingPathComponent("Package.swift"))
+                let dep = root.appendingPathComponent(".build/checkouts/dep")
+                try git(["clone", "-q", "--no-hardlinks", source.path, dep.path], in: root)
+
+                let other = root.appendingPathComponent("other")
+                let target = attack == "redirect" ? other.appendingPathComponent("sub") : dep.appendingPathComponent("sub")
+                if attack == "symlink" {
+                    // Several links back to the clone: following them would never finish.
+                    for name in ["s1", "s2", "s3"] {
+                        try git(["update-index", "--add", "--cacheinfo",
+                                 "160000," + String(repeating: "1", count: 40) + "," + name], in: dep)
+                        try FileManager.default.createSymbolicLink(
+                            atPath: dep.appendingPathComponent(name).path, withDestinationPath: ".")
+                    }
+                } else {
+                    try git(["clone", "-q", "--no-hardlinks", sub.path, target.path], in: root)
+                    try git(["config", "filter.x.clean", "touch '\(ran.path)'; cat"], in: target)
+                    // Same content, new date: git has to run the filter to compare.
+                    try FileManager.default.setAttributes([.modificationDate: Date.distantPast],
+                                                          ofItemAtPath: target.appendingPathComponent("f").path)
+                }
+                if attack == "redirect" { try git(["config", "core.worktree", other.path], in: dep) }
+
+                _ = CleanupEngine.moveBlocks(ProjectPurgeScanner.scan(configuration(root)).items)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path), attack)
+            }
+        }
+    }
+
+    func testDependencyFolderWithoutManifestIsPlanOnly() throws {
+        try withTemporaryDirectory { root in
+            try writeFile(root.appendingPathComponent("lib/node_modules/a.js"))
+            try writeFile(root.appendingPathComponent("ios/Pods/a.m"))
+            let items = ProjectPurgeScanner.scan(configuration(root)).items
+            XCTAssertEqual(items.count, 2)
+            XCTAssertTrue(CleanupEngine.moveableIDs(items).isEmpty)
+        }
+    }
+
     /// A project's own folder that happens to be called DerivedData may hold real data.
     func testOtherDerivedDataFolderIsPlanOnly() throws {
         try withTemporaryDirectory { root in
