@@ -57,7 +57,11 @@ final class AppModel: ObservableObject {
     }
     var counts: [PurgeCategory: (Int, UInt64)] = [:]
     private var cachedGroups: [ItemGroup]?
+    /// The tool screen shown instead of the findings; nil shows the findings.
     @Published var tool: Tool?
+    /// Separate from `search`, which would deselect findings that are out of sight.
+    @Published var toolSearch = ""
+    @Published var showingResults = false
     @Published var protectedPaths = (try? Protection.paths()) ?? []
     @Published var recommended = Set<FindingIdentity>() { didSet { cachedGroups = nil } }
     @Published var active = Set<FindingIdentity>()
@@ -70,6 +74,9 @@ final class AppModel: ObservableObject {
     @Published var loadingShelf = false
     @Published var sessions: AgentSessionsResult?
     @Published var loadingSessions = false
+    @Published var sessionFilter = SessionFilter.all
+    @Published var sessionSort = SortKey.size
+    @Published var sessionAscending = false
     @Published var reusedCaches = false
     @Published var reminderDue = false
     @Published var issues: [ScanIssue] = []
@@ -79,7 +86,7 @@ final class AppModel: ObservableObject {
     var totalsMayBeLow: Bool { wasCancelled || !limitsHit.isEmpty || !issues.isEmpty }
     @Published var search = "" { didSet { deselectHidden() } }
     /// Sidebar filter; nil shows all findings.
-    @Published var category: PurgeCategory? { didSet { deselectHidden() } }
+    @Published var category: PurgeCategory? { didSet { tool = nil; deselectHidden() } }
     /// Age filter; unknown ages are hidden by every option except "Any age".
     @Published var ageFilter: AgeFilter = .any { didSet { deselectHidden() } }
     @Published var moveFilter = MoveFilter.all { didSet { deselectHidden() } }
@@ -390,7 +397,7 @@ final class AppModel: ObservableObject {
                     self.journal.append(event)
                     self.historyProblem = "Could not save cleanup history. Use Finder to put items back."
                 }
-                self.tool = .results
+                self.showingResults = true
                 if self.historyProblem != nil { QuitGuard.cancelQuit() }  // keep the warning on screen
                 self.isCleaning = false  // after the history is saved, so a waiting quit loses nothing
                 self.scan()

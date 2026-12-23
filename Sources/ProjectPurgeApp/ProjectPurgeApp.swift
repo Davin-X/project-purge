@@ -184,7 +184,7 @@ extension Color {
     static let purgeSurface = Color(nsColor: .themed(light: 0xFFFFFF, dark: 0x1E1E21))
 }
 
-private extension View {
+extension View {
     func card() -> some View { modifier(Card()) }
 }
 
@@ -229,18 +229,23 @@ struct MainView: View {
             SidebarView(model: model)
         } detail: {
             VStack(alignment: .leading, spacing: 0) {
-                HeaderView(model: model)
-                FilterBarView(model: model)
-                ItemListView(items: model.visibleItems, model: model)
-                ActionBarView(model: model)
+                // Swapped, not covered: the list's keys must not act on findings that are out of sight.
+                if let tool = model.tool {
+                    ToolScreen(tool: tool, model: model).id(tool)
+                } else {
+                    HeaderView(model: model)
+                    FilterBarView(model: model)
+                    ItemListView(items: model.visibleItems, model: model)
+                    ActionBarView(model: model)
+                }
             }
             .background(Color.purgeBackground)
         }
         .tint(.purgeAccent)
         .navigationTitle("Project Purge")
-        .searchable(text: $model.search, placement: .toolbar, prompt: "Search by name or path")
+        .searchable(text: model.tool == nil ? $model.search : $model.toolSearch, placement: .toolbar, prompt: "Search by name or path")
         .sheet(isPresented: $model.confirmingTrash) { TrashConfirmationView(model: model) }
-        .sheet(item: $model.tool) { tool in ToolView(tool: tool, model: model) }
+        .sheet(isPresented: $model.showingResults) { ResultsView(model: model) }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
             model.checkReminder()
         }
@@ -381,18 +386,26 @@ struct SidebarView: View {
                 }
                 UpdateIndicator(updates: model.updates)
                 sectionTitle("Tools")
-                ForEach([Tool.history, .trends, .sessions, .shelf, .protected], id: \.self) { tool in
+                ForEach(Tool.allCases) { tool in
+                    let isSelected = model.tool == tool
                     Button { model.open(tool) } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: tool.icon).frame(width: 20).foregroundStyle(muted)
+                        HStack(spacing: 9) {
+                            Image(systemName: tool.icon)
+                                .foregroundStyle(isSelected ? Color.purgeAccent : muted)
+                                .frame(width: 20)
+                                .accessibilityHidden(true)
                             Text(tool.rawValue).foregroundStyle(label)
                             Spacer()
                         }
-                        .font(.body)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
                         .padding(.horizontal, 8)
                         .frame(height: 32)
+                        .background(isSelected ? Color.purgeAccent.opacity(0.14) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
             .padding(10)
@@ -400,10 +413,8 @@ struct SidebarView: View {
             .focusable()
             .noFocusRing()
             .onMoveCommand { direction in
-                let all = PurgeCategory.sidebarOrder
-                guard let index = all.firstIndex(of: model.category) else { return }
-                if direction == .up && index > 0 { model.category = all[index - 1] }
-                if direction == .down && index < all.count - 1 { model.category = all[index + 1] }
+                if direction == .up { model.moveSidebar(by: -1) }
+                if direction == .down { model.moveSidebar(by: 1) }
             }
         }
         // macOS opens the sidebar at its maximum and ignores the ideal width, so the maximum is the default.
@@ -422,7 +433,7 @@ struct SidebarView: View {
 
     private func row(_ title: String, category: PurgeCategory?) -> some View {
         let number = PurgeCategory.sidebarOrder.firstIndex(of: category)! + 1
-        let isSelected = model.category == category
+        let isSelected = model.tool == nil && model.category == category
         let count = category.map { model.counts[$0]?.0 ?? 0 }
             ?? model.items.count
         return Button { model.category = category } label: {
@@ -478,7 +489,6 @@ struct SidebarView: View {
 
 struct HeaderView: View {
     @ObservedObject var model: AppModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var subtitle: String {
         let visible = model.visibleItems
@@ -547,24 +557,24 @@ struct HeaderView: View {
             }
             HStack(alignment: .bottom, spacing: 24) {
                 if !visible.isEmpty {
-                    metric(AppModel.size(movable), label: "Reclaimable (est.)\(partial)", accent: true)
+                    Metric(value: AppModel.size(movable), label: "Reclaimable (est.)\(partial)", accent: true)
                         .help("Estimated size of the findings that can be moved to the Trash")
                 }
                 if !visible.isEmpty {
                     let total = visible.reduce(UInt64(0)) { $0 + $1.estimatedAllocatedBytes }
                     if total > movable && movable > 0 {
-                        metric(AppModel.size(total - movable), label: "Review only\(partial)", accent: false)
+                        Metric(value: AppModel.size(total - movable), label: "Review only\(partial)")
                     }
                     if total > movable {
-                        metric(AppModel.size(total), label: "Total detected\(partial)", accent: false)
+                        Metric(value: AppModel.size(total), label: "Total detected\(partial)")
                     }
                 }
                 Spacer(minLength: 0)
                 if let disk = model.disk {
                     // Space comes back only after the Trash is emptied.
                     let freed = min(model.estimatedHomeDiskSelectedBytes, disk.total - min(disk.free, disk.total))
-                    metric(AppModel.size(disk.free + freed),
-                           label: freed > 0 ? "After emptying Trash" : "Available space", accent: false)
+                    Metric(value: AppModel.size(disk.free + freed),
+                           label: freed > 0 ? "After emptying Trash" : "Available space")
                 }
             }
             if model.reusedCaches {
@@ -595,7 +605,16 @@ struct HeaderView: View {
         .padding(.bottom, 12)
     }
 
-    private func metric(_ value: String, label: String, accent: Bool) -> some View {
+}
+
+/// One headline number and what it means.
+struct Metric: View {
+    let value: String
+    let label: String
+    var accent = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value)
                 .font(.system(size: accent ? 28 : 20, weight: .semibold, design: .rounded))
@@ -749,7 +768,7 @@ struct FilterBarView: View {
 }
 
 /// The system spinner is too pale to see here, especially in an inactive window.
-private struct Spinner: View {
+struct Spinner: View {
     let size: CGFloat
 
     var body: some View {
@@ -761,6 +780,33 @@ private struct Spinner: View {
         }
         .frame(width: size, height: size)
         .accessibilityLabel("Scanning")
+    }
+}
+
+/// A column title that sorts its list.
+struct SortHeading: View {
+    let title: String
+    let active: Bool
+    let ascending: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Text(title)
+                if active {
+                    Image(systemName: ascending ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                }
+            }
+            .font(.callout.weight(active ? .semibold : .medium))
+            .foregroundStyle(active ? Color.primary : Color.secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Sort by \(title)")
+        .accessibilityValue(active ? (ascending ? "ascending" : "descending") : "")
+        .help(active ? "Reverse the order" : "Sort by \(title.lowercased())")
     }
 }
 
@@ -832,23 +878,7 @@ private struct ItemListView: View {
     }
 
     private func heading(_ title: String, _ key: SortKey) -> some View {
-        let active = model.sortKey == key
-        return Button { model.sort(by: key) } label: {
-            HStack(spacing: 3) {
-                Text(title)
-                if active {
-                    Image(systemName: model.sortAscending ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 8, weight: .bold))
-                }
-            }
-            .font(.callout.weight(active ? .semibold : .medium))
-            .foregroundStyle(active ? Color.primary : Color.secondary)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Sort by \(title)")
-        .accessibilityValue(active ? (model.sortAscending ? "ascending" : "descending") : "")
-        .help(active ? "Reverse the order" : "Sort by \(title.lowercased())")
+        SortHeading(title: title, active: model.sortKey == key, ascending: model.sortAscending) { model.sort(by: key) }
     }
 
     private func groupView(_ group: ItemGroup, showsAge: Bool) -> some View {

@@ -119,10 +119,14 @@ struct Journal: Codable {
         }
     }
 
+    /// The latest scan and the earlier ones of the same folders, newest first.
+    var comparable: [Snapshot] {
+        guard let current = scans.first, !current.partial || current.missed != nil else { return [] }
+        return scans.filter { $0.partial == current.partial && $0.missed == current.missed && $0.roots == current.roots }
+    }
+
     func baseline(days: Int) -> Snapshot? {
-        guard let current = scans.first, !current.partial || current.missed != nil else { return nil }
-        return scans.dropFirst().first {
-            $0.partial == current.partial && $0.missed == current.missed && $0.roots == current.roots && current.date.timeIntervalSince($0.date) >= Double(days) * 86400
-        }
+        let scans = comparable
+        return scans.dropFirst().first { scans[0].date.timeIntervalSince($0.date) >= Double(days) * 86400 }
     }
 }
