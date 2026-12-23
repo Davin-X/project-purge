@@ -327,14 +327,14 @@ public enum ProjectPurgeScanner {
             return date
         }
 
-        func reportProgress(_ path: String, force: Bool = false) {
+        func reportProgress(_ path: String, force: Bool = false, measuredDirectories: Int = 0, measuredEntries: Int = 0) {
             guard let progress = configuration.progress else { return }
             let now = Date()
             if !force && now.timeIntervalSince(lastProgress) < 0.1 { return }
             lastProgress = now
             progress(ScanProgress(
-                directoriesVisited: directoriesVisited,
-                entriesVisited: entriesVisited,
+                directoriesVisited: directoriesVisited + measuredDirectories,
+                entriesVisited: entriesVisited + measuredEntries,
                 findings: items.count,
                 currentPath: path
             ))
@@ -347,7 +347,8 @@ public enum ProjectPurgeScanner {
             let measurement = MeasurementEngine.measure(
                 url, maxEntries: max(0, configuration.maxEntries - (entriesVisited - rootStart)),
                 seenHardLinks: &seenHardLinks, issues: &issues,
-                isCancelled: configuration.isCancelled
+                isCancelled: configuration.isCancelled,
+                progress: { reportProgress($0, measuredDirectories: $1, measuredEntries: $2) }
             )
             directoriesVisited += measurement.directoriesVisited
             entriesVisited += measurement.entriesVisited

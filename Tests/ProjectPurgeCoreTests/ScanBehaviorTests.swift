@@ -455,6 +455,26 @@ final class ScanBehaviorTests: XCTestCase {
         }
     }
 
+    func testProgressMovesWhileOneBigFolderIsMeasured() throws {
+        final class Log: @unchecked Sendable { var steps: [ScanProgress] = [] }
+        try withTemporaryDirectory { root in
+            let npm = root.appendingPathComponent(".npm")
+            for name in ["a", "b", "c", "d"] { try writeFile(npm.appendingPathComponent("\(name)/x.bin")) }
+
+            let log = Log()
+            let summary = ProjectPurgeScanner.scan(ScanConfiguration(
+                roots: [npm], rootsAreExplicit: true,
+                progress: { log.steps.append($0) },
+                isCancelled: { usleep(60_000); return false }  // slower than the limit on how often progress is sent
+            ))
+            let inside = log.steps.filter { $0.currentPath.contains("/.npm/") }
+            XCTAssertTrue(inside.count > 1)
+            let counts = log.steps.map(\.directoriesVisited)
+            XCTAssertEqual(counts, counts.sorted())
+            XCTAssertTrue(counts.last! <= summary.scan.directoriesVisited)
+        }
+    }
+
     func testMeasurementStopsWhenCancelled() throws {
         try withTemporaryDirectory { root in
             try writeFile(root.appendingPathComponent("target/a.bin"))

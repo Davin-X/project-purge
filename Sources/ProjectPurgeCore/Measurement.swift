@@ -57,7 +57,8 @@ public enum MeasurementEngine {
     public static func measure(_ root: URL, maxEntries: Int,
                                seenHardLinks: inout Set<FileKey>,
                                issues: inout [ScanIssue],
-                               isCancelled: (@Sendable () -> Bool)? = nil) -> Measurement {
+                               isCancelled: (@Sendable () -> Bool)? = nil,
+                               progress: ((_ path: String, _ directories: Int, _ entries: Int) -> Void)? = nil) -> Measurement {
         let fm = FileManager.default
         var stack: [(url: URL, top: String?)] = [(root, nil)]
         var contents: [String: UInt64] = [:]
@@ -107,6 +108,7 @@ public enum MeasurementEngine {
             if type == 0o120000 { continue }              // symlink: never follow
             if type == 0o040000 {                         // directory
                 directories += 1
+                progress?(url.path, directories, examined)
                 do {
                     let children = try fm.contentsOfDirectory(
                         at: url,
