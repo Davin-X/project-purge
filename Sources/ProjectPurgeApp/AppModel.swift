@@ -490,6 +490,7 @@ final class AppModel: ObservableObject {
         visited = 0
         scanStart = Date()
         scanPath = ""
+        disk = Self.diskSpace()
         let flag = CancellationFlag()
         scanCancel = flag
         let configuration = ScanConfiguration(
