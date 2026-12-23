@@ -41,6 +41,7 @@ final class DemoScreenshots: XCTestCase {
                 evidence: name, detail: "~/Library/" + name,
                 project: ProjectReference(name: "Global caches", root: "/Users/demo/Library")))
         }
+        model.tool = nil
         model.disk = (512_000_000_000, 86_400_000_000)
         model.moveableIDs = Set(model.items.map(\.id))
         for item in model.items where item.name == "dist" || item.category == .simulatorData {

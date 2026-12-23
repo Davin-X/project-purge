@@ -57,8 +57,8 @@ final class AppModel: ObservableObject {
     }
     var counts: [PurgeCategory: (Int, UInt64)] = [:]
     private var cachedGroups: [ItemGroup]?
-    /// The tool screen shown instead of the findings; nil shows the findings.
-    @Published var tool: Tool?
+    /// The screen shown instead of the findings; nil shows the findings.
+    @Published var tool: Tool? = .overview
     /// Separate from `search`, which would deselect findings that are out of sight.
     @Published var toolSearch = ""
     @Published var showingResults = false
@@ -84,7 +84,12 @@ final class AppModel: ObservableObject {
     @Published var wasCancelled = false
     /// Something was skipped, so size totals may be low.
     var totalsMayBeLow: Bool { wasCancelled || !limitsHit.isEmpty || !issues.isEmpty }
-    @Published var search = "" { didSet { deselectHidden() } }
+    @Published var search = "" {
+        didSet {
+            if tool == .overview && !search.isEmpty { tool = nil }  // results are in the findings list
+            deselectHidden()
+        }
+    }
     /// Sidebar filter; nil shows all findings.
     @Published var category: PurgeCategory? { didSet { tool = nil; deselectHidden() } }
     /// Age filter; unknown ages are hidden by every option except "Any age".
@@ -118,7 +123,7 @@ final class AppModel: ObservableObject {
 
     init(autoScan: Bool = true, folders: [String]? = nil) {
         projectFolders = folders ?? UserDefaults.standard.stringArray(forKey: "projectFolders") ?? []
-        if autoScan { scan() }
+        if autoScan { scan(); loadSessions() }
     }
 
     /// Scan and move must use the same roots, or a selection outside them is refused.
@@ -222,6 +227,8 @@ final class AppModel: ObservableObject {
     @Published var sortAscending = false { didSet { cachedGroups = nil } }
     /// Group ids the user folded away; their items stay selected.
     @Published var collapsedGroups = Set<String>()
+    /// Overview rows showing their largest items.
+    @Published var expandedCategories = Set<String>()
     /// The clicked row the keyboard acts on, and the window it is in.
     @Published var cursor: FindingIdentity?
     weak var listWindow: NSWindow?

@@ -6,14 +6,18 @@ final class HoverState: ObservableObject { @Published var active = false }
 final class KeyMonitor: ObservableObject { var monitor: Any? }
 
 enum Tool: String, CaseIterable, Identifiable {
+    case overview = "Overview"
     case history = "Cleanup History"
     case trends = "Storage Trends"
     case sessions = "Agent Sessions"
     case shelf = "Version Shelf"
     case protected = "Protected Folders"
+    /// Overview sits above the categories, not among the tools.
+    static let sidebarTools = allCases.filter { $0 != .overview }
     var id: Self { self }
     var icon: String {
         switch self {
+        case .overview: "square.grid.2x2"
         case .history: "clock.arrow.circlepath"
         case .trends: "chart.bar"
         case .sessions: "text.bubble"
@@ -23,6 +27,7 @@ enum Tool: String, CaseIterable, Identifiable {
     }
     var purpose: String {
         switch self {
+        case .overview: ""  // has its own header
         case .history: "Your last 20 cleanups. Restore works while an item is still in the Trash."
         case .trends: "How much developer data your scans found over time, including review-only items."
         case .sessions: "Saved Claude and Codex conversations by project. Review only: nothing here is moved or deleted."
@@ -48,13 +53,7 @@ extension AppModel {
         }
         if tool != target { toolSearch = ""; cursor = nil }
         tool = target
-        if target == .sessions, !loadingSessions {
-            loadingSessions = true
-            Task {
-                sessions = await Task.detached { AgentSessions.scan() }.value
-                loadingSessions = false
-            }
-        }
+        if target == .sessions { loadSessions() }
         guard target == .shelf, !loadingShelf else { return }
         loadingShelf = true
         Task {
@@ -63,12 +62,22 @@ extension AppModel {
         }
     }
 
-    /// Arrow keys: the categories, then the tools.
+    func loadSessions() {
+        guard !loadingSessions else { return }
+        loadingSessions = true
+        Task {
+            sessions = await Task.detached { AgentSessions.scan() }.value
+            loadingSessions = false
+        }
+    }
+
+    /// Arrow keys: Overview, the categories, then the tools.
     func moveSidebar(by step: Int) {
-        let categories = PurgeCategory.sidebarOrder, tools = Tool.allCases
-        let current = tool.map { categories.count + tools.firstIndex(of: $0)! } ?? categories.firstIndex(of: category)!
+        let categories = PurgeCategory.sidebarOrder, tools = Tool.sidebarTools
+        let current = tool == .overview ? -1 : tool.map { categories.count + tools.firstIndex(of: $0)! } ?? categories.firstIndex(of: category)!
         let next = current + step
-        if categories.indices.contains(next) { category = categories[next] }
+        if next == -1 { open(.overview) }
+        else if categories.indices.contains(next) { category = categories[next] }
         else if tools.indices.contains(next - categories.count) { open(tools[next - categories.count]) }
     }
 
@@ -206,6 +215,10 @@ struct ToolScreen: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
+        if tool == .overview { Overview(model: model) } else { screen }
+    }
+
+    @ViewBuilder private var screen: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Text(tool.rawValue).font(.system(size: 16, weight: .semibold)).accessibilityAddTraits(.isHeader)
@@ -248,7 +261,7 @@ struct ToolScreen: View {
         case .sessions, .shelf:
             Button { model.open(tool) } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                 .disabled(tool == .sessions ? model.loadingSessions : model.loadingShelf)
-        case .protected: EmptyView()
+        case .overview, .protected: EmptyView()
         }
     }
 
@@ -281,7 +294,7 @@ struct ToolScreen: View {
                         }
                     }
                 }
-            case .history, .protected: EmptyView()
+            case .overview, .history, .protected: EmptyView()
             }
         }
     }
@@ -320,6 +333,7 @@ struct ToolScreen: View {
 
     @ViewBuilder private var content: some View {
         switch tool {
+        case .overview: EmptyView()
         case .protected:
             VStack(alignment: .leading, spacing: 12) { ProtectedList(model: model) }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -571,7 +585,7 @@ struct Trends: View {
                     .foregroundStyle(.orange)
             }
             if let prior = journal.baseline(days: 0) {
-                chart(journal.comparable)
+                section("Detected size") { ScanChart(scans: journal.comparable, height: 180) }
                 let growing = latest.sizes.keys.filter { latest.sizes[$0]! > prior.sizes[$0, default: 0] }
                     .sorted { latest.sizes[$0]! - prior.sizes[$0, default: 0] > latest.sizes[$1]! - prior.sizes[$1, default: 0] }
                     .filter { model.matchesToolSearch($0) }
@@ -593,26 +607,6 @@ struct Trends: View {
         }
     }
 
-    private func chart(_ scans: [Snapshot]) -> some View {
-        section("Detected size") {
-            Chart(scans, id: \.date) { scan in
-                LineMark(x: .value("Scan", scan.date), y: .value("Size", scan.total))
-                PointMark(x: .value("Scan", scan.date), y: .value("Size", scan.total))
-                    .accessibilityLabel(scan.date.formatted())
-                    .accessibilityValue(AppModel.size(scan.total))
-            }
-            .foregroundStyle(Color.purgeAccent)
-            .chartYScale(domain: .automatic(includesZero: true))
-            .chartYAxis {
-                AxisMarks(values: .automatic(desiredCount: 4)) { mark in
-                    AxisGridLine()
-                    AxisValueLabel { if let bytes = mark.as(Double.self) { Text(AppModel.size(UInt64(max(bytes, 0)))) } }
-                }
-            }
-            .frame(height: 180)
-        }
-    }
-
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.body.weight(.semibold))
@@ -621,5 +615,38 @@ struct Trends: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .card()
+    }
+}
+
+struct ScanChart: View {
+    let scans: [Snapshot]
+    let height: CGFloat
+
+    var body: some View {
+        let dates = scans.map(\.date)
+        let showTimes = (dates.max() ?? .now).timeIntervalSince(dates.min() ?? .now) < 2 * 86_400
+        Chart(scans, id: \.date) { scan in
+            AreaMark(x: .value("Scan", scan.date), y: .value("Size", scan.total))
+                .foregroundStyle(LinearGradient(colors: [.purgeAccent.opacity(0.28), .purgeAccent.opacity(0)], startPoint: .top, endPoint: .bottom))
+                .accessibilityHidden(true)
+            LineMark(x: .value("Scan", scan.date), y: .value("Size", scan.total))
+            PointMark(x: .value("Scan", scan.date), y: .value("Size", scan.total))
+                .accessibilityLabel(scan.date.formatted())
+                .accessibilityValue(AppModel.size(scan.total))
+        }
+        .foregroundStyle(Color.purgeAccent)
+        .chartYScale(domain: .automatic(includesZero: true))
+        .chartXAxis {
+            AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                AxisValueLabel(format: showTimes ? .dateTime.hour().minute() : .dateTime.day().month(), collisionResolution: .greedy(minimumSpacing: 8))
+            }
+        }
+        .chartYAxis {
+            AxisMarks(values: .automatic(desiredCount: 4)) { mark in
+                AxisGridLine()
+                AxisValueLabel { if let bytes = mark.as(Double.self) { Text(AppModel.size(UInt64(max(bytes, 0)))) } }
+            }
+        }
+        .frame(height: height)
     }
 }
