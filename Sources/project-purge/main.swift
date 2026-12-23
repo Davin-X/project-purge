@@ -12,6 +12,7 @@ func usage() -> Never {
       project-purge [--scan] [--root PATH]... [--max-depth N] [--max-entries N] [--older-than DAYS] [--json]
       project-purge --plan  --select PATH... [--root PATH]... [--json]
       project-purge --clean --select PATH... --yes [--root PATH]... [--json]
+      project-purge --sessions [--json]
       project-purge --version-shelf [--json]
 
     --clean moves selected build folders, caches and old extensions to the Trash.
@@ -34,7 +35,7 @@ while index < arguments.count {
     switch argument {
     case "--json":
         break
-    case "--scan", "--plan", "--clean", "--version-shelf":
+    case "--scan", "--plan", "--clean", "--sessions", "--version-shelf":
         if let existing = command, existing != argument { usage() }
         command = argument
     case "--root":
@@ -136,6 +137,24 @@ func resultText(_ result: CleanupResult) -> String {
     lines.append("")
     lines.append("Moved \(result.moved), failed \(result.failures).")
     return lines.joined(separator: "\n")
+}
+
+if command == "--sessions" {
+    let result = AgentSessions.scan()
+    if json {
+        printJSON(result)
+    } else {
+        print("Claude and Codex sessions (read-only)")
+        print("=====================================")
+        if result.groups.isEmpty { print("No Claude or Codex sessions found.") }
+        for group in result.groups {
+            print("\(group.size.padding(toLength: max(9, group.size.count), withPad: " ", startingAt: 0)) \(group.projectPath ?? group.name)")
+            print("  \(group.summary)")
+        }
+        print("\nTotal: \(result.size). Review only; nothing can be moved or deleted here.")
+    }
+    reportIssues(result.issues)
+    exit(result.issues.isEmpty ? 0 : 1)
 }
 
 if command == "--version-shelf" {

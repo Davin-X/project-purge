@@ -7,6 +7,7 @@ final class KeyMonitor: ObservableObject { var monitor: Any? }
 enum Tool: String, Identifiable {
     case history = "Cleanup History"
     case trends = "Storage Trends"
+    case sessions = "Agent Sessions"
     case shelf = "Version Shelf"
     case protected = "Protected Folders"
     case results = "Cleanup Results"
@@ -15,6 +16,7 @@ enum Tool: String, Identifiable {
         switch self {
         case .history, .results: "clock.arrow.circlepath"
         case .trends: "chart.bar"
+        case .sessions: "text.bubble"
         case .shelf: "square.stack.3d.up"
         case .protected: "lock"
         }
@@ -28,6 +30,13 @@ extension AppModel {
             do { journal = try Journal.load() } catch { journal = Journal(); showError(error) }
         }
         tool = target
+        if target == .sessions, !loadingSessions {
+            loadingSessions = true
+            Task {
+                sessions = await Task.detached { AgentSessions.scan() }.value
+                loadingSessions = false
+            }
+        }
         guard target == .shelf, !loadingShelf else { return }
         loadingShelf = true
         Task {
@@ -148,6 +157,31 @@ struct ToolView: View {
                 switch tool {
                 case .protected: ProtectedList(model: model)
                 case .trends: Trends(journal: model.journal)
+                case .sessions:
+                    if model.loadingSessions { ProgressView("Checking Claude and Codex sessions…") }
+                    else if let sessions = model.sessions {
+                        if sessions.groups.isEmpty { Text("No Claude or Codex sessions found.") }
+                        else {
+                            Text("\(sessions.size) of saved conversations. Review only: Project Purge does not move or delete them.")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                        ForEach(sessions.groups) { group in
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(group.name).bold()
+                                    Text(group.summary)
+                                    if let path = group.projectPath { Text(path).font(.caption).textSelection(.enabled) }
+                                }
+                                Spacer()
+                                Text(group.size)
+                                Button("Reveal Largest") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: group.revealPath)]) }
+                                    .accessibilityLabel("Reveal largest \(group.agent) session for \(group.name)")
+                            }
+                        }
+                        ForEach(sessions.issues.indices, id: \.self) { i in
+                            Text(AppModel.plainNote(sessions.issues[i])).foregroundStyle(.secondary)
+                        }
+                    }
                 case .shelf:
                     if model.loadingShelf { ProgressView("Checking apps and downloads…") }
                     else if let shelf = model.shelf {

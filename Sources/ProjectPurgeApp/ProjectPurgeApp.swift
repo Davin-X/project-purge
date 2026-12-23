@@ -381,7 +381,7 @@ struct SidebarView: View {
                 }
                 UpdateIndicator(updates: model.updates)
                 sectionTitle("Tools")
-                ForEach([Tool.history, .trends, .shelf, .protected], id: \.self) { tool in
+                ForEach([Tool.history, .trends, .sessions, .shelf, .protected], id: \.self) { tool in
                     Button { model.open(tool) } label: {
                         HStack(spacing: 8) {
                             Image(systemName: tool.icon).frame(width: 20).foregroundStyle(muted)

@@ -18,6 +18,9 @@ information or cleanup history to a server.
 - App preferences include scan roots, theme, menu bar visibility and reminder
   interval. The app reads working directories of running processes to help flag
   active projects. It does not save that list.
+- Agent Sessions reads the start of Claude and Codex transcripts and Codex's
+  local index to find each project folder. It does not save or show what the
+  conversations say.
 
 ## Your controls
 

@@ -162,6 +162,8 @@ estimates.
   estimates from approximately a week and a month ago when available. Scans
   with skipped folders cannot serve as baselines. **Clear Local History**
   removes both trends and restore links without affecting files in Trash.
+- **Agent Sessions** lists saved Claude Code and Codex conversations by project,
+  with size and last use. It is review only and never moves or deletes them.
 - **Version Shelf** reviews older apps and installers. Settings also offers an
   optional menu bar item and daily, weekly or monthly reminders while running.
   Reminders never trigger cleanup.
@@ -205,6 +207,7 @@ cp .build/release/project-purge /usr/local/bin/   # optional: put it on your PAT
 project-purge [--scan] [--root PATH]... [--max-depth N] [--max-entries N] [--older-than DAYS] [--json]
 project-purge --plan  --select PATH... [--root PATH]... [--json]
 project-purge --clean --select PATH... --yes [--root PATH]... [--json]
+project-purge --sessions [--json]
 project-purge --version-shelf [--json]
 ```
 
@@ -358,6 +361,21 @@ item is `{ item, inventory }`. `--clean --json` prints one result object:
 `path`, `category`, `outcome` (`moved` or `failed`), `message`, and an optional
 `trashedPath`. A refused clean uses the same result shape, with every selected
 item marked `failed` and the blocking issues listed.
+
+</details>
+
+<details>
+<summary><b>Agent Sessions</b></summary>
+<br>
+
+`--sessions` groups saved Claude Code (`~/.claude/projects`) and Codex
+(`~/.codex/sessions`, `~/.codex/archived_sessions`) conversations by project,
+largest first. It is review only: nothing can be moved or deleted, and Claude's
+`memory` notes are not counted. Projects come from the working directory each
+agent recorded, read from the start of a transcript or from Codex's local index.
+Codex sessions without a readable record appear as "Unknown project". It exits
+`1` when a folder cannot be read. Its JSON output is an object with `groups` and
+`issues` arrays.
 
 </details>
 

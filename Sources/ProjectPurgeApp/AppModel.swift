@@ -68,6 +68,8 @@ final class AppModel: ObservableObject {
     @Published var activityUnknown = false
     @Published var shelf: VersionShelfScanResult?
     @Published var loadingShelf = false
+    @Published var sessions: AgentSessionsResult?
+    @Published var loadingSessions = false
     @Published var reusedCaches = false
     @Published var reminderDue = false
     @Published var issues: [ScanIssue] = []
