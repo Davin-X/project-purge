@@ -18,7 +18,7 @@ extension AppModel {
     /// Opens the findings with only this item. The path, because names repeat across projects.
     func showFinding(_ item: PurgeItem) {
         showFindings(item.category)
-        search = item.path
+        search = item.path + "/"  // the slash keeps out siblings such as foo-1.2.10 for foo-1.2.1
     }
 
     /// The disk split for the bar; the estimate can never exceed what is in use.
@@ -138,8 +138,8 @@ struct Overview: View {
     private var categories: some View {
         let parts = AppModel.byCategory(model.items)
         // Adaptive columns leave a gap at the end when there are fewer tiles than columns.
-        let columns = parts.count <= 4 ? Array(repeating: GridItem(.flexible(), spacing: 12), count: parts.count)
-            : [GridItem(.adaptive(minimum: 210), spacing: 12)]
+        let columns = parts.count <= 3 ? Array(repeating: GridItem(.flexible(), spacing: 12), count: parts.count)
+            : [GridItem(.adaptive(minimum: 230), spacing: 12)]
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("What’s using space").font(.body.weight(.semibold)).accessibilityAddTraits(.isHeader)

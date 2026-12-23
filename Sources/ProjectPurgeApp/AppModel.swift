@@ -206,7 +206,7 @@ final class AppModel: ObservableObject {
             matchesFilter(item) &&
             (ageDays.map { item.isOlderThan(days: $0) } ?? true) && (search.isEmpty ||
             item.name.localizedCaseInsensitiveContains(search) ||
-            item.path.localizedCaseInsensitiveContains(search))
+            (item.path + "/").localizedCaseInsensitiveContains(search))
         }
     }
 

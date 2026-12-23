@@ -32,6 +32,11 @@ final class OverviewTests: XCTestCase {
         model.showFinding(b)
         XCTAssertTrue(model.tool == nil)
         XCTAssertEqual(model.visibleItems.map(\.id), [b.id])
+
+        let old = item("foo-1.2.1", .oldExtension, 1), newer = item("foo-1.2.10", .oldExtension, 1)
+        model.items = [old, newer]
+        model.showFinding(old)
+        XCTAssertEqual(model.visibleItems.map(\.id), [old.id])
     }
 
     func testReviewOnlyFoldersSplitASharedCacheAndLeaveOutMovableItems() {

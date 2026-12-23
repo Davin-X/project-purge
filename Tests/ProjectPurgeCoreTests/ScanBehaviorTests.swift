@@ -442,6 +442,19 @@ final class ScanBehaviorTests: XCTestCase {
         }
     }
 
+    func testScanKeepsTheSplitOnlyForTheSharedCacheFolder() throws {
+        try withTemporaryDirectory { root in
+            let cache = root.appendingPathComponent(".cache"), npm = root.appendingPathComponent(".npm")
+            try writeFile(cache.appendingPathComponent("uv/a.bin"))
+            try writeFile(npm.appendingPathComponent("_cacache/b.bin"))
+
+            let items = ProjectPurgeScanner.scan(customRoots: [cache, npm]).items
+            XCTAssertEqual(items.count, 2)
+            XCTAssertEqual(items.first { $0.path.hasSuffix("/.cache") }?.contents.map { Array($0.keys) }, ["uv"])
+            XCTAssertNil(items.first { $0.path.hasSuffix("/.npm") }?.contents)
+        }
+    }
+
     func testMeasurementStopsWhenCancelled() throws {
         try withTemporaryDirectory { root in
             try writeFile(root.appendingPathComponent("target/a.bin"))
