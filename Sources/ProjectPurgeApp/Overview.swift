@@ -29,12 +29,13 @@ extension AppModel {
     }
 
     static func bytes(_ items: [PurgeItem]) -> UInt64 { items.reduce(0) { $0 + $1.estimatedAllocatedBytes } }
+    static func bytes(_ folders: [ReviewFolder]) -> UInt64 { folders.reduce(0) { $0 + $1.bytes } }
     /// Review-only findings, largest first, with a shared cache folder split into what is inside it.
     var reviewOnlyFolders: [ReviewFolder] {
         items.filter { !moveableIDs.contains($0.id) }.flatMap { item in
             item.contents?.map { name, bytes in
-                ReviewFolder(path: item.path + "/" + name, title: item.detail + "/" + name, note: Self.knownCaches[name], bytes: bytes)
-            } ?? [ReviewFolder(path: item.path, title: Overview.title(item), note: item.detail, bytes: item.estimatedAllocatedBytes)]
+                ReviewFolder(path: item.path + "/" + name, title: name, note: Self.knownCaches[name] ?? item.detail, category: item.category, bytes: bytes)
+            } ?? [ReviewFolder(path: item.path, title: Overview.title(item), note: item.detail, category: item.category, bytes: item.estimatedAllocatedBytes)]
         }
         .filter { $0.bytes > 0 }
         .sorted { ($1.bytes, $0.path) < ($0.bytes, $1.path) }
@@ -49,7 +50,8 @@ extension AppModel {
 struct ReviewFolder: Equatable {
     let path: String
     let title: String
-    let note: String?
+    let note: String
+    let category: PurgeCategory
     let bytes: UInt64
 }
 
@@ -158,27 +160,8 @@ struct Overview: View {
     @ViewBuilder private var reviewOnly: some View {
         let folders = model.reviewOnlyFolders
         if !folders.isEmpty {
-            section("Biggest review-only folders", detail: AppModel.size(folders.reduce(0) { $0 + $1.bytes })) {
-                VStack(spacing: 0) {
-                    ForEach(folders.prefix(5), id: \.path) { folder in
-                        Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder.path)]) } label: {
-                            HStack(spacing: 12) {
-                                Text(folder.title).layoutPriority(1)
-                                if let note = folder.note { Text(note).font(.callout).foregroundStyle(.secondary) }
-                                Spacer(minLength: 0)
-                                Text(AppModel.size(folder.bytes)).monospacedDigit().fontWeight(.semibold).fixedSize()
-                                Image(systemName: "folder").foregroundStyle(.secondary).accessibilityHidden(true)
-                            }
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .frame(minHeight: 34)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Shows it in Finder")
-                        .help("Show in Finder\n\(folder.path)")
-                    }
-                }
+            section("Biggest review-only folders", detail: AppModel.size(AppModel.bytes(folders))) {
+                ReviewMap(folders: folders, model: model)
                 Text("Project Purge won’t move these. Check what’s inside before you remove anything yourself.")
                     .font(.callout).foregroundStyle(.secondary)
             }
@@ -349,6 +332,91 @@ private struct CleanRow: View {
         .buttonStyle(.plain)
         .onHover { hover.active = $0 }
         .help("\(item.path)\n\(item.recoveryHint)")
+    }
+}
+
+/// The biggest review-only folders as blocks, each as large as its share of the space.
+struct ReviewMap: View {
+    let folders: [ReviewFolder]
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        let shown = Array(folders.prefix(5))
+        let rest = AppModel.bytes(folders) - AppModel.bytes(shown)
+        let sizes = shown.map(\.bytes) + (rest > 0 ? [rest] : [])
+        GeometryReader { geometry in
+            // Half a gap beyond each edge, so the outer blocks line up with the card's text.
+            let blocks = Self.blocks(sizes, in: CGRect(origin: .zero, size: geometry.size).insetBy(dx: -3, dy: -3)).map { $0.insetBy(dx: 3, dy: 3) }
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(shown.enumerated()), id: \.element.path) { index, folder in
+                    ReviewBlock(title: folder.title, note: folder.note, bytes: folder.bytes, icon: folder.category.icon,
+                                color: folder.category.color, frame: blocks[index], help: "Show in Finder\n\(folder.path)") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder.path)])
+                    }
+                    .accessibilityHint("Shows it in Finder")
+                }
+                if rest > 0 {
+                    ReviewBlock(title: "\(folders.count - shown.count) more", note: "See all", bytes: rest, icon: "ellipsis",
+                                color: .secondary, frame: blocks[shown.count], help: "Show all review-only findings") {
+                        model.showFindings(nil, .reviewOnly)
+                    }
+                    .accessibilityHint("Shows all review-only findings")
+                }
+            }
+        }
+        .frame(height: 240)
+    }
+
+    /// Halves the list by size again and again, always across the longer side, so blocks stay close to square.
+    static func blocks(_ sizes: [UInt64], in frame: CGRect) -> [CGRect] {
+        // Drawn at 8% or more of the total, so the smallest still has room for its name; the size in it is exact.
+        let least = sizes.reduce(0) { $0 + Double($1) } * 0.08
+        func split(_ sizes: ArraySlice<Double>, _ frame: CGRect) -> [CGRect] {
+            guard sizes.count > 1 else { return sizes.isEmpty ? [] : [frame] }
+            let total = sizes.reduce(0, +)
+            var cut = sizes.startIndex + 1, first = sizes[sizes.startIndex]
+            while cut < sizes.endIndex - 1, first + sizes[cut] / 2 < total / 2 { first += sizes[cut]; cut += 1 }
+            let wide = frame.width >= frame.height
+            let (a, b) = frame.divided(atDistance: (wide ? frame.width : frame.height) * first / total, from: wide ? .minXEdge : .minYEdge)
+            return split(sizes[..<cut], a) + split(sizes[cut...], b)
+        }
+        return split(sizes.map { max(Double($0), least) }[...], frame)
+    }
+}
+
+private struct ReviewBlock: View {
+    let title: String
+    let note: String
+    let bytes: UInt64
+    let icon: String
+    let color: Color
+    let frame: CGRect
+    let help: String
+    let action: () -> Void
+    @StateObject private var hover = HoverState()
+
+    var body: some View {
+        let large = frame.width > 220 && frame.height > 150, tall = frame.height > 100
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Image(systemName: icon).foregroundStyle(color).frame(height: 18).accessibilityHidden(true)
+                Spacer(minLength: 0)
+                Text(AppModel.size(bytes)).font(.system(size: large ? 28 : 17, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1)
+                Text(title).fontWeight(.medium).truncationMode(.middle)
+                if tall { Text(note).font(.callout).opacity(0.75).truncationMode(.middle) }
+            }
+            .lineLimit(tall ? 2 : 1)
+            .minimumScaleFactor(0.75)
+            .multilineTextAlignment(.leading)
+            .padding(large ? 14 : 10)
+            .frame(width: frame.width, height: frame.height, alignment: .leading)
+            .background(color.opacity(hover.active ? 0.36 : 0.24), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover.active = $0 }
+        .help(help)
+        .offset(x: frame.minX, y: frame.minY)
     }
 }
 

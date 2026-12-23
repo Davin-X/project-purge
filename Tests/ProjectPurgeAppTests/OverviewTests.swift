@@ -47,9 +47,22 @@ final class OverviewTests: XCTestCase {
         model.items = [movable, cache, devices]
         model.moveableIDs = [movable.id]
         XCTAssertEqual(model.reviewOnlyFolders.map(\.path), ["/p/.cache/uv", "/p/Devices", "/p/.cache/mystery"])
-        XCTAssertEqual(model.reviewOnlyFolders.map(\.title), ["~/.cache/uv", "Devices", "~/.cache/mystery"])
-        XCTAssertNil(model.reviewOnlyFolders[2].note)
+        XCTAssertEqual(model.reviewOnlyFolders.map(\.title), ["uv", "Devices", "mystery"])
+        XCTAssertEqual(model.reviewOnlyFolders[2].note, "~/.cache")
         XCTAssertEqual(Overview.title(cache), "~/.cache")
+    }
+
+    func testReviewBlocksFillTheCardInProportion() {
+        let frame = CGRect(x: 0, y: 0, width: 600, height: 200)
+        let blocks = ReviewMap.blocks([50, 30, 20], in: frame)
+        for (block, share) in zip(blocks, [0.5, 0.3, 0.2]) {
+            XCTAssertTrue(abs(block.width * block.height / 120_000 - share) < 0.001)
+            XCTAssertTrue(frame.insetBy(dx: -0.01, dy: -0.01).contains(block))
+        }
+        XCTAssertTrue(blocks[0].intersection(blocks[1]).width < 0.01 || blocks[0].intersection(blocks[1]).height < 0.01)
+        // A tiny folder next to a huge one still gets a block that can be read and clicked.
+        XCTAssertTrue(ReviewMap.blocks([1_000_000, 1], in: frame)[1].width > 40)
+        XCTAssertEqual(ReviewMap.blocks([5], in: frame), [frame])
     }
 
     func testTinyChangesReadAsNoChange() {
