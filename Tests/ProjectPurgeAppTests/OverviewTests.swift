@@ -6,37 +6,50 @@ import XCTest
 @MainActor
 final class OverviewTests: XCTestCase {
     private func item(_ name: String, _ category: PurgeCategory, _ bytes: UInt64) -> PurgeItem {
-        PurgeItem(identity: FindingIdentity(canonicalPath: "/p/" + name), name: name, path: "/p/" + name,
+        PurgeItem(identity: FindingIdentity(canonicalPath: "/p/" + name), name: (name as NSString).lastPathComponent, path: "/p/" + name,
                   category: category, estimatedAllocatedBytes: bytes, detail: "")
     }
 
-    func testBlocksFoldSmallCategoriesIntoOther() {
-        let parts = PurgeCategory.allCases.enumerated().map { (category: $1, bytes: UInt64(100 - $0)) }
-        let blocks = StorageBlock.blocks(parts)
-        XCTAssertEqual(blocks.count, 6)
-        XCTAssertEqual(blocks.last!.title, "Other")
-        XCTAssertEqual(blocks.reduce(0) { $0 + $1.bytes }, parts.reduce(0) { $0 + $1.bytes })
-        XCTAssertEqual(blocks.reduce(Set()) { $0.union($1.categories) }, Set(PurgeCategory.allCases))
-        XCTAssertEqual(StorageBlock.blocks(Array(parts.prefix(6))).map(\.categories.count), [1, 1, 1, 1, 1, 1])
-        XCTAssertEqual(StorageBlock.blocks([(category: .appCache, bytes: 0)]).count, 0)
-        XCTAssertEqual(StorageBlock.blocks([(category: .appCache, bytes: 1000), (category: .xcodeCache, bytes: 1)]).map(\.title), ["App caches"])
+    func testTitlesNameTheProjectOnlyForBuildFolders() {
+        XCTAssertEqual(Overview.title(item("web/node_modules", .buildFolder, 1)), "web/node_modules")
+        XCTAssertEqual(Overview.title(item("web/Cache", .appCache, 1)), "Cache")
     }
 
-    func testTilesFillTheAreaInProportion() {
-        let area = CGRect(x: 0, y: 0, width: 600, height: 200)
-        let sizes: [UInt64] = [600, 200, 100, 60, 39, 1]
-        let tiles = StorageBlock.tiles(sizes, in: area)
-        for (tile, size) in zip(tiles, sizes) {
-            XCTAssertLessThan(abs(tile.width * tile.height - CGFloat(size) * 120), 0.01)
-            XCTAssertTrue(area.insetBy(dx: -0.01, dy: -0.01).contains(tile))
-        }
-        for (i, a) in tiles.enumerated() {
-            for b in tiles[(i + 1)...] {
-                let overlap = a.intersection(b)
-                XCTAssertTrue(overlap.isNull || overlap.width * overlap.height < 0.01)
-            }
-        }
-        XCTAssertEqual(StorageBlock.tiles([], in: area), [])
+    func testCleanableCountsOnlyMovableItemsAndOnlyTheHomeDiskForFreeSpace() {
+        let model = AppModel(autoScan: false, folders: [])
+        let a = item("a", .buildFolder, 4), b = item("b", .appCache, 2), c = item("c", .xcodeCache, 1)
+        model.items = [a, b, c]
+        model.moveableIDs = [a.id, b.id]
+        model.homeDiskIDs = [b.id, c.id]
+        XCTAssertEqual(AppModel.bytes(model.cleanable), 6)
+        XCTAssertEqual(model.cleanableHomeBytes, 2)
+    }
+
+    func testRowOpensOnlyItsItem() {
+        let model = AppModel(autoScan: false, folders: [])
+        let a = item("a/node_modules", .buildFolder, 3), b = item("b/node_modules", .buildFolder, 2)
+        model.items = [a, b]
+        model.showFinding(b)
+        XCTAssertTrue(model.tool == nil)
+        XCTAssertEqual(model.visibleItems.map(\.id), [b.id])
+    }
+
+    func testReviewOnlyFoldersSplitASharedCacheAndLeaveOutMovableItems() {
+        let model = AppModel(autoScan: false, folders: [])
+        let cache = PurgeItem(identity: FindingIdentity(canonicalPath: "/p/.cache"), name: ".cache", path: "/p/.cache", category: .packageCache,
+                              estimatedAllocatedBytes: 9, detail: "~/.cache", contents: ["uv": 7, "mystery": 2, "empty": 0])
+        let movable = item("a", .appCache, 50), devices = item("Devices", .simulatorData, 5)
+        model.items = [movable, cache, devices]
+        model.moveableIDs = [movable.id]
+        XCTAssertEqual(model.reviewOnlyFolders.map(\.path), ["/p/.cache/uv", "/p/Devices", "/p/.cache/mystery"])
+        XCTAssertEqual(model.reviewOnlyFolders.map(\.title), ["~/.cache/uv", "Devices", "~/.cache/mystery"])
+        XCTAssertNil(model.reviewOnlyFolders[2].note)
+        XCTAssertEqual(Overview.title(cache), "~/.cache")
+    }
+
+    func testTinyChangesReadAsNoChange() {
+        XCTAssertEqual(Overview.change(26_790_008_000, 26_790_000_000), "No change")
+        XCTAssertEqual(Overview.change(1_000_000, 3_000_000), Trends.delta(1_000_000, 3_000_000))
     }
 
     func testDiskPartsNeverExceedTheDisk() {
@@ -83,7 +96,6 @@ final class OverviewTests: XCTestCase {
         model.moveableIDs = Set(model.items.prefix(6).map(\.id))
         model.recommended = model.moveableIDs
         model.disk = (2_000_000_000_000, 186_400_000_000)
-        model.expandedCategories = [MoveFilter.movable.rawValue + PurgeCategory.buildFolder.rawValue]
         let screen = NSHostingController(rootView: Overview(model: model))
         XCTAssertLessThanOrEqual(screen.sizeThatFits(in: CGSize(width: 728, height: 600)).width, 728)
         XCTAssertLessThanOrEqual(screen.sizeThatFits(in: .zero).height, 500)

@@ -426,6 +426,22 @@ final class ScanBehaviorTests: XCTestCase {
         }
     }
 
+    func testMeasurementSplitsTheTotalByTopFolder() throws {
+        try withTemporaryDirectory { root in
+            let cache = root.appendingPathComponent(".cache")
+            try writeFile(cache.appendingPathComponent("uv/a/b.bin"), bytes: 100_000)
+            try writeFile(cache.appendingPathComponent("uv/c.bin"), bytes: 100_000)
+            try writeFile(cache.appendingPathComponent("torch/d.bin"), bytes: 8)
+            var seen = Set<FileKey>()
+            var issues: [ScanIssue] = []
+
+            let measurement = MeasurementEngine.measure(cache, maxEntries: 100, seenHardLinks: &seen, issues: &issues)
+            XCTAssertEqual(Set(measurement.contents.keys), ["uv", "torch"])
+            XCTAssertGreaterThanOrEqual(measurement.contents["uv"] ?? 0, 200_000)
+            XCTAssertEqual(measurement.contents.values.reduce(0, +), measurement.allocatedBytes)
+        }
+    }
+
     func testMeasurementStopsWhenCancelled() throws {
         try withTemporaryDirectory { root in
             try writeFile(root.appendingPathComponent("target/a.bin"))

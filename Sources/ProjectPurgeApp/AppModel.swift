@@ -227,8 +227,6 @@ final class AppModel: ObservableObject {
     @Published var sortAscending = false { didSet { cachedGroups = nil } }
     /// Group ids the user folded away; their items stay selected.
     @Published var collapsedGroups = Set<String>()
-    /// Overview rows showing their largest items.
-    @Published var expandedCategories = Set<String>()
     /// The clicked row the keyboard acts on, and the window it is in.
     @Published var cursor: FindingIdentity?
     weak var listWindow: NSWindow?

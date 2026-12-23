@@ -120,9 +120,11 @@ Upgrading? Choose **Project Purge → Check for Updates…** to find the new ins
 
 1. **Scan.** Default developer folders are scanned. Add your own with
    **File › Add Project Folder…** or in Settings.
-2. **Review.** **Overview** shows how full your disk is and which categories take
-   the space. Click a block to open its findings, or expand a row to see its largest
-   items. **Review Recommended** selects the recommended items for you to check; it
+2. **Review.** **Overview** shows how much can be cleaned, the largest items you can
+   clean and what happens if you remove them, and how full your disk is. Click an item
+   or a category to open its findings. **Biggest review-only folders** shows what takes the
+   space Project Purge won't move, including what is inside `~/.cache`.
+   **Review Recommended** selects the recommended items for you to check; it
    never cleans. In the findings, filter by category in the sidebar, search (⌘F), age, or movable and review-only. Sort by
    name, size or date, and collapse a project's group. Hover a finding for its
    evidence, or its **Review only** label to learn why it can't move.

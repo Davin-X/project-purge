@@ -58,6 +58,8 @@ public struct PurgeItem: Identifiable, Sendable, Codable {
 
     public let containsProtection: Bool?
     let hasHardLinks: Bool?
+    /// Sizes by name inside a folder many tools share, so its total can be explained.
+    public let contents: [String: UInt64]?
 
     public var id: FindingIdentity { identity }
 
@@ -83,7 +85,8 @@ public struct PurgeItem: Identifiable, Sendable, Codable {
                 category: PurgeCategory, estimatedAllocatedBytes: UInt64,
                 fileCount: Int = 0, evidence: String = "", detail: String,
                 project: ProjectReference? = nil, lastModified: Date? = nil,
-                containsRepository: Bool = false, containsProtection: Bool = false, hasHardLinks: Bool = false) {
+                containsRepository: Bool = false, containsProtection: Bool = false, hasHardLinks: Bool = false,
+                contents: [String: UInt64]? = nil) {
         self.identity = identity
         self.name = name
         self.path = path
@@ -97,6 +100,7 @@ public struct PurgeItem: Identifiable, Sendable, Codable {
         self.containsRepository = containsRepository
         self.containsProtection = containsProtection ? true : nil
         self.hasHardLinks = hasHardLinks ? true : nil
+        self.contents = contents
     }
 }
 
@@ -366,7 +370,8 @@ public enum ProjectPurgeScanner {
                 lastModified: lastModified(for: url, category: category),
                 containsRepository: measurement.containsRepository,
                 containsProtection: measurement.containsProtection || measurement.limitHit || measurement.cancelled,
-                hasHardLinks: measurement.hasHardLinks
+                hasHardLinks: measurement.hasHardLinks,
+                contents: url.lastPathComponent == ".cache" && !measurement.contents.isEmpty ? measurement.contents : nil
             ))
         }
 

@@ -180,6 +180,8 @@ extension Color {
     static let purgeAccent = Color(nsColor: .themed(light: 0x087F68, dark: 0x45D6B5))
     /// Text on an accent fill.
     static let purgeOnAccent = Color(nsColor: .themed(light: 0xFFFFFF, dark: 0x04201C))
+    /// The Overview card: dark enough for white text in both appearances.
+    static let purgeHero = Color(nsColor: .themed(light: 0x0A6B59, dark: 0x0D5648))
     static let purgeBackground = Color(nsColor: .themed(light: 0xF5F5F7, dark: 0x141416))
     static let purgeSurface = Color(nsColor: .themed(light: 0xFFFFFF, dark: 0x1E1E21))
 }
@@ -578,8 +580,8 @@ struct ScanControls: View {
                 Label("Add Folder…", systemImage: "folder.badge.plus")
             }
             .help("Add a project folder to scan (⌘O)")
-            // One accent button at a time: Overview has Review Recommended.
-            if model.projectFolders.isEmpty && (model.tool != .overview || model.recommended.isEmpty) {
+            // One accent button at a time: Overview has its review button.
+            if model.projectFolders.isEmpty && (model.tool != .overview || model.moveableIDs.isEmpty) {
                 addFolderButton
                     .buttonStyle(AccentButtonStyle())
             } else {
