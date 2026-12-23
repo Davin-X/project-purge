@@ -36,7 +36,7 @@ PURGE_SCREENSHOTS="$PWD/.build/demo" swift test --filter DemoScreenshots
 ```
 
 Inspect both images before copying them to `docs/images/`. Check contrast,
-cropping, the sidebar and the selected total. Update the dimensions and alt
+cropping, the sidebar and the total. Update the dimensions and alt
 text in `docs/index.html` and the README when the fixture changes.
 
 ## Release smoke tests
