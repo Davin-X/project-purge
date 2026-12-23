@@ -17,11 +17,14 @@ public struct Measurement: Sendable {
     public let containsProtection: Bool
     let hasHardLinks: Bool
     let fingerprint: Int
+    /// Size of each entry directly inside the folder. Empty when the walk stopped early.
+    let contents: [String: UInt64]
 
     public init(allocatedBytes: UInt64, fileCount: Int,
                 directoriesVisited: Int = 0, entriesVisited: Int = 0,
                 limitHit: Bool = false, cancelled: Bool = false,
-                containsRepository: Bool = false, containsProtection: Bool = false, fingerprint: Int = 0, hasHardLinks: Bool = false) {
+                containsRepository: Bool = false, containsProtection: Bool = false, fingerprint: Int = 0, hasHardLinks: Bool = false,
+                contents: [String: UInt64] = [:]) {
         self.allocatedBytes = allocatedBytes
         self.fileCount = fileCount
         self.directoriesVisited = directoriesVisited
@@ -32,6 +35,7 @@ public struct Measurement: Sendable {
         self.containsProtection = containsProtection
         self.fingerprint = fingerprint
         self.hasHardLinks = hasHardLinks
+        self.contents = contents
     }
 }
 
@@ -53,9 +57,11 @@ public enum MeasurementEngine {
     public static func measure(_ root: URL, maxEntries: Int,
                                seenHardLinks: inout Set<FileKey>,
                                issues: inout [ScanIssue],
-                               isCancelled: (@Sendable () -> Bool)? = nil) -> Measurement {
+                               isCancelled: (@Sendable () -> Bool)? = nil,
+                               progress: ((_ path: String, _ directories: Int, _ entries: Int) -> Void)? = nil) -> Measurement {
         let fm = FileManager.default
-        var stack = [root]
+        var stack: [(url: URL, top: String?)] = [(root, nil)]
+        var contents: [String: UInt64] = [:]
         var allocated: UInt64 = 0
         var files = 0
         var directories = 0
@@ -65,7 +71,7 @@ public enum MeasurementEngine {
         var fingerprint = 0
         var hasHardLinks = false
 
-        while let url = stack.popLast() {
+        while let (url, top) = stack.popLast() {
             examined += 1
             if examined > maxEntries {
                 return Measurement(allocatedBytes: allocated, fileCount: files,
@@ -102,13 +108,14 @@ public enum MeasurementEngine {
             if type == 0o120000 { continue }              // symlink: never follow
             if type == 0o040000 {                         // directory
                 directories += 1
+                progress?(url.path, directories, examined)
                 do {
                     let children = try fm.contentsOfDirectory(
                         at: url,
                         includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
                         options: []
                     )
-                    stack.append(contentsOf: children)
+                    stack.append(contentsOf: children.map { ($0, top ?? $0.lastPathComponent) })
                 } catch {
                     issues.append(ScanIssue(
                         path: url.path,
@@ -125,13 +132,16 @@ public enum MeasurementEngine {
                 if !seenHardLinks.insert(key).inserted { continue }
             }
 
-            allocated += UInt64(max(0, info.st_blocks)) * 512
+            let bytes = UInt64(max(0, info.st_blocks)) * 512
+            allocated += bytes
+            if let top { contents[top, default: 0] += bytes }
             files += 1
         }
 
         return Measurement(allocatedBytes: allocated, fileCount: files,
                            directoriesVisited: directories, entriesVisited: examined,
-                           containsRepository: containsRepository, containsProtection: containsProtection, fingerprint: fingerprint, hasHardLinks: hasHardLinks)
+                           containsRepository: containsRepository, containsProtection: containsProtection, fingerprint: fingerprint, hasHardLinks: hasHardLinks,
+                           contents: contents)
     }
 
     /// A tool's directory layout alone cannot establish that a checkout is disposable.

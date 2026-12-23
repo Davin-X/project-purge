@@ -180,6 +180,8 @@ extension Color {
     static let purgeAccent = Color(nsColor: .themed(light: 0x087F68, dark: 0x45D6B5))
     /// Text on an accent fill.
     static let purgeOnAccent = Color(nsColor: .themed(light: 0xFFFFFF, dark: 0x04201C))
+    /// The Overview card: dark enough for white text in both appearances.
+    static let purgeHero = Color(nsColor: .themed(light: 0x0A6B59, dark: 0x0D5648))
     static let purgeBackground = Color(nsColor: .themed(light: 0xF5F5F7, dark: 0x141416))
     static let purgeSurface = Color(nsColor: .themed(light: 0xFFFFFF, dark: 0x1E1E21))
 }
@@ -200,7 +202,7 @@ private struct Card: ViewModifier {
 }
 
 /// The system's prominent style draws white text, which is unreadable on the light teal of dark mode.
-private struct AccentButtonStyle: ButtonStyle {
+struct AccentButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         AccentLabel(configuration: configuration)
     }
@@ -243,7 +245,7 @@ struct MainView: View {
         }
         .tint(.purgeAccent)
         .navigationTitle("Project Purge")
-        .searchable(text: model.tool == nil ? $model.search : $model.toolSearch, placement: .toolbar, prompt: "Search by name or path")
+        .searchable(text: model.tool == nil || model.tool == .overview ? $model.search : $model.toolSearch, placement: .toolbar, prompt: "Search by name or path")
         .sheet(isPresented: $model.confirmingTrash) { TrashConfirmationView(model: model) }
         .sheet(isPresented: $model.showingResults) { ResultsView(model: model) }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
@@ -308,7 +310,7 @@ private func openFullDiskAccessSettings() {
 }
 
 /// One chip in the header; the full messages, with their long paths, open on click.
-private struct WarningsView: View {
+struct WarningsView: View {
     @ObservedObject var model: AppModel
 
     private var title: String {
@@ -377,6 +379,7 @@ struct SidebarView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
+                toolRow(.overview)
                 row("All findings", category: nil)
                 ForEach(PurgeCategory.sidebarSections, id: \.title) { section in
                     sectionTitle(section.title)
@@ -386,27 +389,7 @@ struct SidebarView: View {
                 }
                 UpdateIndicator(updates: model.updates)
                 sectionTitle("Tools")
-                ForEach(Tool.allCases) { tool in
-                    let isSelected = model.tool == tool
-                    Button { model.open(tool) } label: {
-                        HStack(spacing: 9) {
-                            Image(systemName: tool.icon)
-                                .foregroundStyle(isSelected ? Color.purgeAccent : muted)
-                                .frame(width: 20)
-                                .accessibilityHidden(true)
-                            Text(tool.rawValue).foregroundStyle(label)
-                            Spacer()
-                        }
-                        .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                        .padding(.horizontal, 8)
-                        .frame(height: 32)
-                        .background(isSelected ? Color.purgeAccent.opacity(0.14) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                }
+                ForEach(Tool.sidebarTools) { toolRow($0) }
             }
             .padding(10)
             // Custom rows lose the List's arrow keys; put them back.
@@ -419,6 +402,28 @@ struct SidebarView: View {
         }
         // macOS opens the sidebar at its maximum and ignores the ideal width, so the maximum is the default.
         .navigationSplitViewColumnWidth(min: 232, ideal: 248, max: 252)
+    }
+
+    private func toolRow(_ tool: Tool) -> some View {
+        let isSelected = model.tool == tool
+        return Button { model.open(tool) } label: {
+            HStack(spacing: 9) {
+                Image(systemName: tool.icon)
+                    .foregroundStyle(isSelected ? Color.purgeAccent : muted)
+                    .frame(width: 20)
+                    .accessibilityHidden(true)
+                Text(tool.rawValue).foregroundStyle(label)
+                Spacer()
+            }
+            .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+            .padding(.horizontal, 8)
+            .frame(height: 32)
+            .background(isSelected ? Color.purgeAccent.opacity(0.14) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func sectionTitle(_ title: String) -> some View {
@@ -518,42 +523,7 @@ struct HeaderView: View {
                 Text(model.category?.displayTitle ?? "Storage overview")
                     .font(.system(size: 16, weight: .semibold))
                 Spacer()
-                let addFolderButton = Button { model.addProjectFolders() } label: {
-                    Label("Add Folder…", systemImage: "folder.badge.plus")
-                }
-                .help("Add a project folder to scan (⌘O)")
-                if model.projectFolders.isEmpty {
-                    addFolderButton
-                        .buttonStyle(AccentButtonStyle())
-                } else {
-                    addFolderButton
-                        .buttonStyle(.bordered)
-                }
-                if model.isScanning {
-                    HStack(spacing: 8) {
-                        Spinner(size: 14)
-                        Text("Scanning… \(model.scanFound) found")
-                            .font(.callout.weight(.medium))
-                            .monospacedDigit()
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(Capsule().fill(Color.purgeAccent.opacity(0.12)))
-                    .help(model.scanPath.isEmpty ? "Scan in progress" : model.scanPath)
-                    Button("Cancel") { model.cancelScan() }
-                        .buttonStyle(.bordered)
-                        .keyboardShortcut(".", modifiers: .command)
-                        .help("Stop scanning (⌘.)")
-                } else {
-                    Button {
-                        model.scan()
-                    } label: {
-                        Label("Scan", systemImage: "arrow.clockwise")
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(model.isCleaning)
-                    .help("Scan again (⌘R)")
-                }
+                ScanControls(model: model)
             }
             HStack(alignment: .bottom, spacing: 24) {
                 if !visible.isEmpty {
@@ -582,13 +552,7 @@ struct HeaderView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if model.reminderDue { Label("Time for a new scan", systemImage: "clock") }
-            if model.isScanning {
-                HStack {
-                    Text(model.scanStart, style: .timer).fixedSize()
-                    Text("\(model.visited) folders")
-                    Text(model.scanPath).lineLimit(1).truncationMode(.middle)
-                }.font(.caption).foregroundStyle(.secondary)
-            }
+            ScanProgress(model: model)
             StorageBarView(model: model)
             HStack(spacing: 8) {
                 Text(subtitle)
@@ -605,6 +569,66 @@ struct HeaderView: View {
         .padding(.bottom, 12)
     }
 
+}
+
+struct ScanControls: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            let addFolderButton = Button { model.addProjectFolders() } label: {
+                Label("Add Folder…", systemImage: "folder.badge.plus")
+            }
+            .help("Add a project folder to scan (⌘O)")
+            // One accent button at a time: Overview has its review button.
+            if model.projectFolders.isEmpty && (model.tool != .overview || model.moveableIDs.isEmpty) {
+                addFolderButton
+                    .buttonStyle(AccentButtonStyle())
+            } else {
+                addFolderButton
+                    .buttonStyle(.bordered)
+            }
+            if model.isScanning {
+                HStack(spacing: 8) {
+                    Spinner(size: 14)
+                    Text("Scanning… \(model.scanFound) found")
+                        .font(.callout.weight(.medium))
+                        .monospacedDigit()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(Color.purgeAccent.opacity(0.12)))
+                .help(model.scanPath.isEmpty ? "Scan in progress" : model.scanPath)
+                Button("Cancel") { model.cancelScan() }
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut(".", modifiers: .command)
+                    .help("Stop scanning (⌘.)")
+            } else {
+                Button {
+                    model.scan()
+                } label: {
+                    Label("Scan", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .disabled(model.isCleaning)
+                .help("Scan again (⌘R)")
+            }
+        }
+    }
+}
+
+struct ScanProgress: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        if model.isScanning {
+            HStack {
+                Text(model.scanStart, style: .timer).fixedSize()
+                Text("\(model.visited) folders")
+                Text(model.scanPath).lineLimit(1).truncationMode(.middle)
+            }.font(.caption).foregroundStyle(.secondary)
+        }
+    }
 }
 
 /// One headline number and what it means.
@@ -1120,7 +1144,7 @@ private struct ItemRow: View {
     }
 }
 
-private struct EmptyStateView: View {
+struct EmptyStateView: View {
     let filtered: Bool
     @ObservedObject var model: AppModel
 

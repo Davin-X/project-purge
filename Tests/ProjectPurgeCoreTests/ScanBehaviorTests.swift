@@ -426,6 +426,55 @@ final class ScanBehaviorTests: XCTestCase {
         }
     }
 
+    func testMeasurementSplitsTheTotalByTopFolder() throws {
+        try withTemporaryDirectory { root in
+            let cache = root.appendingPathComponent(".cache")
+            try writeFile(cache.appendingPathComponent("uv/a/b.bin"), bytes: 100_000)
+            try writeFile(cache.appendingPathComponent("uv/c.bin"), bytes: 100_000)
+            try writeFile(cache.appendingPathComponent("torch/d.bin"), bytes: 8)
+            var seen = Set<FileKey>()
+            var issues: [ScanIssue] = []
+
+            let measurement = MeasurementEngine.measure(cache, maxEntries: 100, seenHardLinks: &seen, issues: &issues)
+            XCTAssertEqual(Set(measurement.contents.keys), ["uv", "torch"])
+            XCTAssertGreaterThanOrEqual(measurement.contents["uv"] ?? 0, 200_000)
+            XCTAssertEqual(measurement.contents.values.reduce(0, +), measurement.allocatedBytes)
+        }
+    }
+
+    func testScanKeepsTheSplitOnlyForTheSharedCacheFolder() throws {
+        try withTemporaryDirectory { root in
+            let cache = root.appendingPathComponent(".cache"), npm = root.appendingPathComponent(".npm")
+            try writeFile(cache.appendingPathComponent("uv/a.bin"))
+            try writeFile(npm.appendingPathComponent("_cacache/b.bin"))
+
+            let items = ProjectPurgeScanner.scan(customRoots: [cache, npm]).items
+            XCTAssertEqual(items.count, 2)
+            XCTAssertEqual(items.first { $0.path.hasSuffix("/.cache") }?.contents.map { Array($0.keys) }, ["uv"])
+            XCTAssertNil(items.first { $0.path.hasSuffix("/.npm") }?.contents)
+        }
+    }
+
+    func testProgressMovesWhileOneBigFolderIsMeasured() throws {
+        final class Log: @unchecked Sendable { var steps: [ScanProgress] = [] }
+        try withTemporaryDirectory { root in
+            let npm = root.appendingPathComponent(".npm")
+            for name in ["a", "b", "c", "d"] { try writeFile(npm.appendingPathComponent("\(name)/x.bin")) }
+
+            let log = Log()
+            let summary = ProjectPurgeScanner.scan(ScanConfiguration(
+                roots: [npm], rootsAreExplicit: true,
+                progress: { log.steps.append($0) },
+                isCancelled: { usleep(60_000); return false }  // slower than the limit on how often progress is sent
+            ))
+            let inside = log.steps.filter { $0.currentPath.contains("/.npm/") }
+            XCTAssertTrue(inside.count > 1)
+            let counts = log.steps.map(\.directoriesVisited)
+            XCTAssertEqual(counts, counts.sorted())
+            XCTAssertTrue(counts.last! <= summary.scan.directoriesVisited)
+        }
+    }
+
     func testMeasurementStopsWhenCancelled() throws {
         try withTemporaryDirectory { root in
             try writeFile(root.appendingPathComponent("target/a.bin"))
