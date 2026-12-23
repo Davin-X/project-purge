@@ -34,17 +34,24 @@ final class DemoScreenshots: XCTestCase {
         }
         for (name, category, mb) in [("npm cache", PurgeCategory.packageCache, 3580),
                                      ("Xcode DerivedData", .xcodeCache, 3760),
-                                     ("Simulator devices", .simulatorData, 2150)] {
+                                     ("Simulator devices", .simulatorData, 2150),
+                                     ("Codex cache", .appCache, 1240),
+                                     ("swift-lang-1.9.0", .oldExtension, 460)] {
             let path = "/Users/demo/Library/" + name
             model.items.append(PurgeItem(identity: FindingIdentity(canonicalPath: path), name: name, path: path,
                 category: category, estimatedAllocatedBytes: UInt64(mb) * 1_000_000,
                 evidence: name, detail: "~/Library/" + name,
                 project: ProjectReference(name: "Global caches", root: "/Users/demo/Library")))
         }
-        model.tool = nil
+        let cache = "/Users/demo/.cache"
+        model.items.append(PurgeItem(identity: FindingIdentity(canonicalPath: cache), name: "User cache", path: cache,
+            category: .packageCache, estimatedAllocatedBytes: 11_300_000_000, detail: "~/.cache",
+            contents: ["huggingface": 5_200_000_000, "uv": 3_900_000_000, "torch": 1_400_000_000, "puppeteer": 800_000_000]))
+        model.journal = Journal()  // the default is this Mac's real history
+        model.tool = .overview
         model.disk = (512_000_000_000, 86_400_000_000)
         model.moveableIDs = Set(model.items.map(\.id))
-        for item in model.items where item.name == "dist" || item.category == .simulatorData {
+        for item in model.items where item.name == "dist" || item.category == .simulatorData || item.contents != nil {
             model.moveableIDs.remove(item.id)
             model.moveBlocks[item.id] = "Review only"
         }
@@ -55,7 +62,7 @@ final class DemoScreenshots: XCTestCase {
         defer { NSApp.appearance = original }
         for dark in [false, true] {
             applyAppearance(dark ? "dark" : "light")
-            let size = NSSize(width: 1160, height: 820)
+            let size = NSSize(width: 1160, height: 1020)
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                 styleMask: [.titled, .resizable, .closable, .miniaturizable], backing: .buffered, defer: false)
             window.title = "Project Purge"

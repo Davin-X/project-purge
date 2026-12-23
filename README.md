@@ -19,10 +19,10 @@ Listed on [Awesome Mac](https://github.com/jaywcjlove/awesome-mac#developer-util
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/app-light.jpg">
-  <img src="docs/images/app-dark.jpg" width="800" alt="Project Purge showing 34.1 GB reclaimable, two selected dependencies, and the Tools section directly below the storage categories">
+  <img src="docs/images/app-dark.jpg" width="800" alt="Project Purge Overview showing 35.8 GB that can be cleaned, free disk space, six storage categories and a map of the biggest review-only folders">
 </picture>
 
-<sub>Version 0.3.0 with demo data.</sub>
+<sub>Preview of the next version with demo data.</sub>
 
 </div>
 
