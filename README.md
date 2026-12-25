@@ -22,7 +22,7 @@ Listed on [Awesome Mac](https://github.com/jaywcjlove/awesome-mac#developer-util
   <img src="docs/images/app-dark.jpg" width="800" alt="Project Purge Overview showing 35.8 GB that can be cleaned, free disk space, six storage categories and a map of the biggest review-only folders">
 </picture>
 
-<sub>Preview of the next version with demo data.</sub>
+<sub>Shown with demo data.</sub>
 
 </div>
 

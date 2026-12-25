@@ -1,6 +1,6 @@
 # Project Purge privacy
 
-This describes Project Purge 0.4.0. The app and command-line tool inspect files
+This describes Project Purge 0.5.0. The app and command-line tool inspect files
 on your Mac. They do not send scan results, filenames, project paths, process
 information or cleanup history to a server.
 
