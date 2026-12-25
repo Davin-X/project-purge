@@ -1,45 +1,29 @@
-## What's new in 0.4.0
+## What's new in 0.5.0
 
-The command-line tool now comes inside the app, and you can share how much you
-cleared. Cleanup is still manual and only moves items to the Trash.
+A new Overview screen shows where your disk space went, and a review-only list
+shows saved Claude and Codex sessions. Cleanup is still manual and only moves
+items to the Trash.
 
-### Command line
+### Security fix
 
-The installer now includes `project-purge`. Put it on your PATH:
+Scanning could run programs named in a repository's Git configuration or
+submodules. Scans no longer run them, and disposable clones with filter
+settings are now review-only. Please update if you use 0.4.0 or earlier.
 
-```sh
-sudo mkdir -p /usr/local/bin
-sudo ln -sf "/Applications/Project Purge.app/Contents/MacOS/project-purge" /usr/local/bin/
-```
+### Overview
 
-### Share card
+The app now opens on Overview: disk usage, what can be cleaned by category,
+detected size over time, and the biggest review-only folders as a space map.
 
-After a cleanup, **Copy Image** gives you a picture with the size you moved to
-the Trash. It contains no file, folder or project names.
+### Agent sessions
 
-### Fixes
+**Agent Sessions** (or `project-purge --sessions`) groups saved Claude and Codex
+conversations by project, with size and last use. Nothing there can be moved or
+deleted.
 
-- The command-line tool refuses to clean a build folder in a project that is in use, and checks again right before moving.
-- Windsurf and VS Code Insiders extension folders are now scanned by default.
-- Quitting waits for a running cleanup to save its history. If the history cannot be saved, the app stays open with a warning.
-- **Clear Local History** works when the history file is damaged.
-- **Storage Trends** also compares scans that missed the same folders.
+### Other changes
 
-## Install
-
-1. Download **ProjectPurge.dmg** below and open it.
-2. Drag **Project Purge** onto **Applications**.
-3. Open it from Applications.
-
-**First launch:** macOS blocks the app because it isn't notarized by Apple.
-
-1. Open the app once and close the message.
-2. Go to **System Settings → Privacy & Security** and click **Open Anyway**.
-
-Still blocked? If you downloaded it from this page, run this in Terminal:
-
-```
-xattr -dr com.apple.quarantine "/Applications/Project Purge.app"
-```
-
-To update, quit the app and repeat these steps, replacing the old copy. Requires macOS 13 or later.
+- History, trends, sessions, shelf and protected folders open as full screens instead of pop-ups.
+- Available space shows as soon as a scan starts, and progress keeps moving while large folders are measured.
+- Incomplete totals are marked, and restore conflicts are explained.
+- `node_modules` and `Pods` are offered only beside their `package.json` or `Podfile`.
