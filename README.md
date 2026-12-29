@@ -14,6 +14,7 @@ Listed on [Awesome Mac](https://github.com/jaywcjlove/awesome-mac#developer-util
 ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-111111?logo=apple)
 ![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-11a08a)](LICENSE)
+[![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/project-purge/)
 
 [Install](#-install) · [The app](#-the-app) · [Command line](#-command-line) · [Safety](#-safe-by-design)
 
