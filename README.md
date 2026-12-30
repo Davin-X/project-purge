@@ -82,6 +82,17 @@ This installs the app and the `project-purge` command. The second line unblocks
 both, since the app is not notarized. Run it again after
 `brew upgrade --cask project-purge`.
 
+Or let Homebrew build it on your Mac, which avoids the first-launch block. This
+needs macOS 14 or later and Xcode or its Command Line Tools:
+
+```sh
+brew install davin-x/tap/project-purge-source
+ln -s "$(brew --prefix)/opt/project-purge-source/Project Purge.app" /Applications/
+```
+
+Use one or the other: remove the cask or the downloaded app first. Update this
+version with `brew upgrade project-purge-source`, not the download offered in the app.
+
 ### Update
 
 **Project Purge → Check for Updates…** asks GitHub for the latest release and
